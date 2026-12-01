@@ -41,9 +41,26 @@ const OUTREACH_MODEL = "anthropic/claude-sonnet-5";
 // The cap counts REASONING tokens too: claude-sonnet-5 spends 190-500 tokens thinking before the ~300-token answer, so
 // the old 500/350 cut the JSON off (finishReason "length", truncated or empty text) for roughly half the members of a
 // Sequence. The headroom below leaves room for the thinking and the answer; the prompt still bounds the answer length.
+/**
+ * The budget is NOT sized to the visible answer. OUTREACH_MODEL thinks before
+ * it writes: on `anthropic/claude-sonnet-5`, omitting a `thinking` setting runs
+ * ADAPTIVE thinking with effort defaulting to `high`, and thinking tokens are
+ * output tokens that come out of this same allowance. The drafts themselves are
+ * tiny — a JSON object whose body is capped at MAX_BODY_CHARS (2000 chars,
+ * roughly 500 tokens) — so the old 2000/1500 left the model a few hundred
+ * tokens of reasoning before the answer got cut off mid-JSON. The call then
+ * came back `finishReason: "length"` and the UI said "el borrador generado
+ * llegó en un formato inesperado", intermittently, because how much a prompt
+ * makes the model think varies with the contact.
+ *
+ * 16000 is Anthropic's documented default for a non-streaming request. Unused
+ * allowance is NOT billed — only tokens actually produced are — so a budget
+ * this far above the visible answer costs nothing except when the reasoning
+ * genuinely needs it, which is exactly the case that used to fail.
+ */
 export const MAX_OUTPUT_TOKENS: Record<OutreachChannel, number> = {
-  email: 2000,
-  linkedin: 1500,
+  email: 16000,
+  linkedin: 16000,
 };
 
 export type GenerateOutreachMessageResult =
@@ -142,6 +159,30 @@ function withSpanishMarks(m: ParsedEmailMessage, language: MessageLanguage): Par
   return { ...m, subject: addSpanishOpeningMarks(m.subject, language), body: addSpanishOpeningMarks(m.body, language) };
 }
 
+/**
+ * `invalidModelOutput` has two causes that look identical to the person
+ * staring at "el borrador generado llegó en un formato inesperado" — the answer
+ * was cut off at `maxOutputTokens`, or it came back as something other than the
+ * bare JSON object the prompt asks for. Neither used to be logged, so a
+ * production failure left nothing to diagnose, and the fix (see the note on
+ * MAX_OUTPUT_TOKENS) had to be reasoned out from the model's documented
+ * thinking defaults instead of read off a log line.
+ *
+ * Logs a BOUNDED prefix: enough to tell a truncated JSON from a prose preamble
+ * or a code fence, without writing an entire prospect-facing draft into the
+ * platform logs on every failure.
+ */
+function logInvalidOutput(why: string, channel: OutreachChannel, finishReason: string, text: string): void {
+  console.error(
+    `[outreach] invalidModelOutput (${why}): ${JSON.stringify({
+      channel,
+      finishReason,
+      textLength: text.length,
+      textPrefix: text.slice(0, 200),
+    })}`,
+  );
+}
+
 export type GenerateSubjectResult = { ok: true; subject: string } | { ok: false; errorKey: "generationFailed" | "invalidModelOutput" | "gatewayNotConfigured" | "unchanged" };
 
 /**
@@ -179,8 +220,13 @@ export async function runGenerateOutreachSubject(
         prompt: `${prompt}${extra}`,
         maxOutputTokens: MAX_OUTPUT_TOKENS.email,
       });
-      if (finishReason === "length") return null;
-      return parseSubjectModelOutput(text);
+      if (finishReason === "length") {
+        logInvalidOutput("subject truncated at maxOutputTokens", "email", finishReason, text);
+        return null;
+      }
+      const parsed = parseSubjectModelOutput(text);
+      if (!parsed) logInvalidOutput("subject did not parse as {subject}", "email", finishReason, text);
+      return parsed;
     }
 
     let subject = await attempt("");
@@ -237,11 +283,17 @@ export async function runGenerateOutreachMessage(
     });
 
     // A cut-off answer is never usable, even when the truncated text happens to parse.
-    if (finishReason === "length") return { ok: false, errorKey: "invalidModelOutput" };
+    if (finishReason === "length") {
+      logInvalidOutput("truncated at maxOutputTokens", input.channel, finishReason, text);
+      return { ok: false, errorKey: "invalidModelOutput" };
+    }
 
     if (input.channel === "email") {
       const parsed = parseEmailModelOutput(text);
-      if (!parsed) return { ok: false, errorKey: "invalidModelOutput" };
+      if (!parsed) {
+        logInvalidOutput("did not parse as {subject, body}", input.channel, finishReason, text);
+        return { ok: false, errorKey: "invalidModelOutput" };
+      }
 
       // The subject rule is checked, not merely requested. See subjectRules.ts for why: it was stated in the prompt for
       // weeks while 10 of the last 25 live subjects broke it. A violation costs a retry that NAMES what was broken.
