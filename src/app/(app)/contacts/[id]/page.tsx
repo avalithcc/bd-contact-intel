@@ -581,6 +581,8 @@ export default async function ContactRecordPage({ params, searchParams }: Contac
                     linkedinSummaryByBdId={linkedinSummaryByBdId}
                     inlineConversations={inlineConversations}
                     openThreadId={threadReply.openThreadId}
+                    messageLabels={messageLabels}
+                    locale={locale}
                     mergeInfo={
                       record.merge.unifiedFromCount > 1
                         ? {

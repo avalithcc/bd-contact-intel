@@ -78,6 +78,9 @@ import { NoteDeleteMenu } from "./NoteDeleteMenu";
 import { canDeleteNote } from "@/lib/activity/noteDelete";
 import { getTimelinePillEntriesAction, sendThreadReplyAction } from "../actions";
 import { contactActionErrorHref } from "../actionErrors";
+import { generatePersonOutreachMessageAction } from "../messageActions";
+import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
+import type { Locale } from "@/lib/i18n/locales";
 import { ReplyDialog, type ReplyDialogError } from "./ReplyDialog";
 import type { ReplyView } from "@/lib/gmail/replyThread";
 import { replyUnavailableCopyKey } from "@/lib/gmail/replyCopy";
@@ -195,6 +198,9 @@ export interface TimelineProps {
   inlineConversations: AdminInlineConversations;
   /** Seguimientos "Insistir"/"Responder" (`?thread=latest`): the thread to open and answer on arrival. */
   openThreadId?: string | null;
+  /** Labels and locale for "Redactar con IA" inside the reply dialog. */
+  messageLabels: GenerateMessageLabels;
+  locale: Locale;
   // "Unificado a partir de N registros" system card (mockup-port r08;
   // contact-record.html:135-138). `null`/`unifiedFromCount <= 1` when this
   // person was never the survivor of a migration/merge. `bodyText` is
@@ -433,6 +439,8 @@ export function Timeline({
   linkedinSummaryByBdId,
   inlineConversations,
   openThreadId,
+  messageLabels,
+  locale,
   mergeInfo,
   statusMovedByActivityId,
 }: TimelineProps) {
@@ -1623,6 +1631,11 @@ export function Timeline({
           busy={replyBusy}
           error={replyError}
           onCancel={closeReply}
+          generate={{
+            title: `${l.generateMessageCta} · ${personName}`,
+            labels: messageLabels,
+            boundAction: generatePersonOutreachMessageAction.bind(null, personId, locale),
+          }}
           onSubmit={(body, attachments) => submitReply(replyingThreadId, body, attachments)}
         />
       )}
