@@ -86,6 +86,29 @@ export default async function FollowUpsPage() {
   const renderCard = (item: FollowUpQueueRow, due?: OverdueItem<FollowUpQueueRow> & { daysLeft: number }) => {
     const name = [item.firstName, item.lastName].filter(Boolean).join(" ") || "—";
     const headline = item.jobTitle && item.companyName ? l.personHeadline(item.jobTitle, item.companyName) : null;
+    // "Respondió" is shown ONLY with a dated reply this CRM recorded, and on that
+    // evidence ALONE — deliberately NOT `dueStatus === "replied" && repliedToUs`.
+    //
+    // `dueStatus` is `person.status` captured at selection time, and that cache
+    // reaches `replied` from a LinkedIn connection's `received_count`: undated,
+    // another channel (see repliedToUsExists in queueQueries.ts). Measured
+    // 2026-12-01, 874 of 2,113 eligible rows claimed a reply with nothing inbound
+    // ever recorded. But `dueStatus` is also a SNAPSHOT, so anding it in would
+    // break the other way: a contact captured as "contacted" who replies while
+    // the row is carried would keep reading "Contactado" with the evidence
+    // sitting right there. Reading `repliedToUs` alone fixes both, and it is the
+    // same predicate fuqOrderBy ranks on, so the badge can never disagree with
+    // the position the row was given.
+    //
+    // Falling back to "contacted" is accurate: these contacts were written to and
+    // have not answered, which is why they are in the queue at all. It does drop
+    // the "we spoke on LinkedIn once" cue from the card; the owner already ruled
+    // LinkedIn out of reply evidence (replyRateEvidence.ts, 2026-11-06), and a
+    // separate hint would need its own mockup.
+    //
+    // One value for all three render sites below, so the badge and the drop
+    // dialog cannot disagree.
+    const shownStatus = item.repliedToUs ? "replied" : "contacted";
     return (
       <div className="card" key={item.id}>
         <div className="card-body row" style={{ gap: "var(--space-lg)" }}>
@@ -95,7 +118,7 @@ export default async function FollowUpsPage() {
               <Link className="strong" href={`/contacts/${item.personId}`}>
                 {name}
               </Link>
-              <span className={statusBadgeClass(item.dueStatus)}>{dict.leadStatuses[item.dueStatus]}</span>
+              <span className={statusBadgeClass(shownStatus)}>{dict.leadStatuses[shownStatus]}</span>
               {/* follow-up-role-groups, mockup decision 5: it answers "why is this person in my queue today", and it is
                   the only place a BD sees a group they meant to exclude still taking one of the ten daily slots.
                   Absent when the contact was never classified — a blank badge would say less than no badge. */}
@@ -193,10 +216,10 @@ export default async function FollowUpsPage() {
                 <DropFollowUpButton
                   itemId={item.id}
                   name={name}
-                  statusLabel={dict.leadStatuses[item.dueStatus]}
+                  statusLabel={dict.leadStatuses[shownStatus]}
                   contactLine={fillTemplate(l.dropContactLine, {
                     headline: headline ? `${headline} · ` : "",
-                    status: dict.leadStatuses[item.dueStatus],
+                    status: dict.leadStatuses[shownStatus],
                     days: String(Math.max(0, Math.floor((now.getTime() - item.lastTouchAt.getTime()) / 86_400_000))),
                     date: formatCycleDate(item.cycleStartedOn!),
                   })}

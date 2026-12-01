@@ -57,6 +57,7 @@ import { FOLLOW_UP_ACTIVITY_TYPES, FOLLOW_UP_DROP_ACTIVITY_TYPES, FOLLOW_UP_REEN
 import { FOLLOW_UP_ENTRY_DAYS } from "@/lib/followUp/cycle";
 import { EXPIRY_LOOKBACK_DAYS, carriedNormalCountSql, openCycleRowSql } from "@/lib/followUp/openCycle";
 import { FOLLOW_UP_DAILY_CAP } from "@/lib/followUp/queueSelection";
+import { rateEventActivityTypesSql, rateReplyActivitySql } from "@/lib/reports/replyRateEvidence";
 
 /**
  * The call outcome code that takes a contact out of the queue. Typed against
@@ -121,7 +122,20 @@ export function fuqCandidatesCte({ includeCycles = true }: CandidateOptions = {}
           coalesce(fuq_activity.fuq_activity_at, timestamptz '-infinity'),
           coalesce(fuq_connection.fuq_connection_at, timestamptz '-infinity')
         ) as fuq_last_touch,
-        fuq_activity.fuq_wrong_number_at as fuq_wrong_number_at
+        fuq_activity.fuq_wrong_number_at as fuq_wrong_number_at,
+        -- Dated reply evidence, for the ORDER BY below. person.status cannot
+        -- serve: deriveStatus promotes a person to "replied" from a LinkedIn
+        -- connection's received_count, undated and from another channel.
+        -- The activity table is un-aliased because rateReplyActivitySql names it
+        -- directly (its own doc, rule 4), and nothing else here brings it in scope.
+        -- NOTE: no backticks in this comment. It lives inside a JS template
+        -- literal, where one would end the string.
+        exists (
+          select 1 from ${activity}
+          where activity.person_id = person.id
+            and activity.type in (${rateEventActivityTypesSql()})
+            and ${rateReplyActivitySql()}
+        ) as fuq_replied_to_us
       from ${person}
       left join fuq_activity on fuq_activity.fuq_activity_person_id = person.id
       left join fuq_connection on fuq_connection.fuq_connection_person_id = person.id
@@ -177,13 +191,33 @@ export function fuqCandidatesCte({ includeCycles = true }: CandidateOptions = {}
   `;
 }
 
-/** Shared `ORDER BY`: replied first, then most-recent-last-touch first,
- * tie-broken by company name ascending — the one place this ordering rule
- * is written down; see this file's own top-of-file doc comment for the full
- * eligibility rule (thresholds + recency window) enforced above in
- * `fuqCandidatesCte()`. */
+/** Shared `ORDER BY`: a DATED reply first, then most-recent-last-touch first,
+ * tie-broken by company name ascending.
+ *
+ * This used to rank `(fuq_status = 'replied') desc`, and `fuq_status` is
+ * `person.status` — a cache that reaches `replied` from a LinkedIn connection's
+ * `received_count` (deriveStatus.ts), carrying no date and no channel. Measured
+ * 2026-12-01: 874 of 2,113 live queue rows were `replied` with nothing inbound
+ * ever recorded, against 172 that really replied, and all 874 outranked the
+ * 1,067 honestly marked `contacted`. The priority rule was inverted for 41% of
+ * the queue. `rateReplyActivitySql` is the definition "Tasa de respuesta"
+ * already settled on (replyRateEvidence.ts, 2026-11-06, LinkedIn out on both
+ * sides) rather than a second one written here.
+ *
+ * Only NEW builds re-rank, and the healing is bounded rather than immediate:
+ * `position` is persisted per row and the page orders by it, so a row already
+ * materialised keeps the order it was given. Carried rows live up to
+ * FOLLOW_UP_EXPIRY_DAYS, so the old ranking can persist for about ten days
+ * before it has fully washed through — no migration, but not "fixed tomorrow"
+ * either. The page's LABEL is fixed at read time instead, through `repliedToUs`
+ * (queueQueries.ts), so rows already on screen stop lying immediately. Both
+ * sides read the same predicate, so a badge can never contradict a position.
+ *
+ * This is the one place the ordering rule is written down; see this file's
+ * top-of-file doc comment for the eligibility rule (thresholds + recency
+ * window) enforced above in `fuqCandidatesCte()`. */
 function fuqOrderBy() {
-  return sql`(fuq_status = 'replied') desc, fuq_last_touch desc, fuq_company_name asc nulls last`;
+  return sql`fuq_replied_to_us desc, fuq_last_touch desc, fuq_company_name asc nulls last`;
 }
 
 /**

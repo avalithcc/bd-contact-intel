@@ -19,6 +19,7 @@ import { notActiveClientCompanySql } from "@/lib/followUp/activeClientExclusion"
 import { buildFollowUpInsertQuery, buildFollowUpReentryQuery } from "@/lib/followUp/candidateQuery";
 import { shouldAttemptPageBuild, type PageBuildState } from "@/lib/followUp/pageBuildBackoff";
 import { carriedOpenItemSql } from "@/lib/followUp/openCycle";
+import { rateEventActivityTypesSql, rateReplyActivitySql } from "@/lib/reports/replyRateEvidence";
 
 export interface FollowUpQueueRow {
   id: string;
@@ -40,6 +41,13 @@ export interface FollowUpQueueRow {
   workedToday: boolean;
   /** True when the queue's own BD has a personal (non-sequence) email_sent to this contact. */
   emailedByMe: boolean;
+  /**
+   * True when a DATED reply was recorded through a channel this CRM tracks.
+   * `dueStatus === "replied"` on its own does not mean that — see
+   * `repliedToUsExists`: it can come from an imported LinkedIn conversation
+   * with no date and no channel.
+   */
+  repliedToUs: boolean;
 }
 
 /**
@@ -114,6 +122,47 @@ function emailedByMeExists() {
   );
 }
 
+/**
+ * Correlated EXISTS ("there is a DATED reply we recorded"), same style as
+ * `emailedByMeExists` — one select, never a per-row query (rule 7).
+ *
+ * WHY THE STORED `due_status` IS NOT ENOUGH. `due_status` faithfully records
+ * what `person.status` said when the row was selected, and `person.status` is
+ * a cache whose `replied` stage can come from a LinkedIn connection:
+ * `deriveStatus` promotes a person as soon as any `person_bd_connection` has
+ * `received_count > 0` (see its header: `connections(person).{receivedCount>0
+ * -> replied}`), carrying no date and no channel. Measured 2026-12-01: of the
+ * 3,096 people at `replied`, 2,889 have no reply activity at all and 2,854 of
+ * those are explained by a LinkedIn connection — the oldest exchange dated
+ * 2015. In the live queue that was 874 of 2,113 rows labelled "Respondió" with
+ * nothing inbound ever recorded, against 172 that really replied.
+ *
+ * The owner reported it from the other end: a contact whose last LinkedIn
+ * message was 2024-03-26 and whose two emails (2026-10-06, 2026-11-16) went
+ * unanswered was shown as having replied.
+ *
+ * `rateReplyActivitySql()` is reused rather than restated — it is the same
+ * definition "Tasa de respuesta" settled on (replyRateEvidence.ts, owner
+ * decision 2026-11-06, "LinkedIn is OUT of this metric, on both sides"), and
+ * it reads `activity` ONLY, so LinkedIn history cannot reach it by
+ * construction. Not scoped to one BD: a reply to a colleague is still a reply
+ * from this person, the same reasoning `workedTodayExists` already applies.
+ */
+function repliedToUsExists() {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(activity)
+      .where(
+        and(
+          eq(activity.personId, followUpQueueItem.personId),
+          sql`activity.type in (${rateEventActivityTypesSql()})`,
+          rateReplyActivitySql(),
+        ),
+      ),
+  );
+}
+
 /** Exported for tests, which pass a rolled-back transaction as `executor`. */
 export async function readQueueRows(
   bdId: string,
@@ -141,6 +190,7 @@ export async function readQueueRows(
       companyName: company.displayName,
       workedToday: workedTodayExists(now),
       emailedByMe: emailedByMeExists(),
+      repliedToUs: repliedToUsExists(),
     })
     .from(followUpQueueItem)
     .innerJoin(person, eq(person.id, followUpQueueItem.personId))
@@ -172,6 +222,7 @@ export async function readQueueRows(
     dueStatus: r.dueStatus as FollowUpQueueRow["dueStatus"],
     workedToday: Boolean(r.workedToday),
     emailedByMe: Boolean(r.emailedByMe),
+    repliedToUs: Boolean(r.repliedToUs),
   }));
 }
 
