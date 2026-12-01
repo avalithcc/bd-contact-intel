@@ -35,7 +35,7 @@ import { classifyMarket, type MarketKey } from "./markets";
 // A company probed within this window is skipped by getCandidateCompanies
 // so a run makes forward progress instead of re-guessing the same slugs
 // every time (see company_probe in src/db/schema.ts).
-const PROBE_COOLDOWN_DAYS = 30;
+export const PROBE_COOLDOWN_DAYS = 30;
 
 // Company categories (see src/lib/companyCategories.ts) excluded from
 // discovery: `independent` (a person, not a company with an ATS board),
@@ -44,7 +44,7 @@ const PROBE_COOLDOWN_DAYS = 30;
 // only excluded if EVERY contact row sharing its key falls in one of these
 // buckets (see the `having` clause in getCandidateCompanies) — a company
 // with any better-classified contact is still worth probing.
-const EXCLUDED_CATEGORIES: CompanyCategoryKey[] = [
+export const EXCLUDED_CATEGORIES: CompanyCategoryKey[] = [
   "independent",
   "other",
   "unclassified",
