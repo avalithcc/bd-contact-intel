@@ -43,7 +43,7 @@ export type StatMember = {
  */
 export function toStatMember(m: { state: MemberState; sentAt: Date | null; discardReason: string | null; draft: { scheduledFor: Date | null } | null; reminder: { approvedAt: Date | null } | null }): StatMember {
   // A pending reminder is a member in the sent state with no APPROVED reminder, written or not: the SAME rule as
-  // reminder_to_review in pageQueries.ts. Two definitions that disagree is the failure mode, so change both together.
+  // pendingReminderSql.ts (the SQL definition, used by pageQueries.ts and the Follow-ups section). Two definitions that disagree is the failure mode, so change both together.
   return { state: m.state, hasDraft: m.draft !== null, scheduledFor: m.draft?.scheduledFor ?? null, sentAt: m.sentAt, discardReason: m.discardReason, reminderToReview: m.state === "sent" && !(m.reminder != null && m.reminder.approvedAt !== null), reminderDrafted: m.reminder != null };
 }
 

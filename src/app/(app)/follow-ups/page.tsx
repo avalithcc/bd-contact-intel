@@ -14,6 +14,8 @@ import { roleGroupLabel } from "@/lib/followUp/roleGroupLabel";
 import { Avatar } from "@/components/Avatar";
 import { initialsFromName } from "@/components/initials";
 import { roleGroupPanelLabels, roleGroupPanelRows } from "@/lib/followUp/roleGroupPanelProps";
+import { listPendingRemindersBySequence } from "@/lib/sequences/pendingRemindersDb";
+import { alertClosing, alertSentences, daysText, rowBadges, rowMeta, summarizePendingReminders } from "@/lib/sequences/pendingRemindersQuery";
 import { PostponeMenu } from "./PostponeMenu";
 import { ExcludedRoleGroupChips, RoleGroupsPanel, type RoleGroupRow, type RoleGroupsLabels } from "./RoleGroupsPanel";
 import { DropFollowUpButton, type DropFollowUpLabels } from "./DropFollowUpButton";
@@ -47,7 +49,21 @@ export default async function FollowUpsPage() {
   const qa = dict.contactRecord;
 
   const now = new Date();
-  const rows = await getFollowUpQueuePage(me.id, now);
+  // Concurrent with the queue read: the reminders section never waits on, or changes, the queue.
+  //
+  // The `catch` is the point, not defensive noise. `Promise.all` rejects as one unit, so without it a transient error
+  // or a future schema drift in the reminders aggregate would take the BD's DAILY WORK QUEUE to the error page. The
+  // queue is this screen's job; the reminders section is a courtesy pointing at another screen. It degrades to absent
+  // — which is why the error is logged rather than swallowed: a section that quietly stops appearing is otherwise
+  // indistinguishable from one with nothing to show.
+  const [rows, reminderRows] = await Promise.all([
+    getFollowUpQueuePage(me.id, now),
+    listPendingRemindersBySequence(me.id).catch((err: unknown) => {
+      console.error(`[follow-ups] pending_reminders_read_failed ${JSON.stringify({ bdId: me.id, error: String(err) })}`);
+      return [];
+    }),
+  ]);
+  const reminderSummary = summarizePendingReminders(reminderRows);
   // follow-up-role-groups: the deny-list is already on `me` (getCurrentBd selects every bd column), so this costs no read. The per-group
   // counts are NOT read here: the panel fetches them when opened (see actions.ts).
   const excludedGroups = me.followUpExcludedRoleGroups;
@@ -346,6 +362,53 @@ export default async function FollowUpsPage() {
         </section>
       ) : (
         hoyContent
+      )}
+
+      {reminderRows.length > 0 && (
+        <section aria-labelledby="recordatorios-title" className="mt-lg">
+          <h2 className="mb-lg" id="recordatorios-title">
+            {l.remTitle} <span className="badge badge-warn no-dot">{reminderSummary.total}</span>
+          </h2>
+          <div className="alert alert-warn mb-lg" role="note">
+            <InfoIcon className="icon" />
+            <div>
+              <span className="title">{l.remAlertTitle}</span> {alertSentences(reminderSummary, l)}
+              {reminderSummary.oldestOverdueDays > 0 && (
+                <>
+                  {" "}
+                  {l.remAlertOldest} <strong>{daysText(reminderSummary.oldestOverdueDays, l)}</strong>.
+                </>
+              )}{" "}
+              {alertClosing(reminderSummary, l)}
+            </div>
+          </div>
+          <div className="stack">
+            {reminderRows.map((r) => {
+              const badges = rowBadges(r, l);
+              return (
+                <div className="card flat" key={r.sequenceId}>
+                  <div className="card-body row" style={{ gap: "var(--space-lg)" }}>
+                    <div className="grow stack-sm" style={{ minWidth: 0 }}>
+                      <div className="row wrap" style={{ gap: ".5rem" }}>
+                        <Link className="strong" href={`/sequences/${r.sequenceId}`}>
+                          {r.name}
+                        </Link>
+                        <span className="badge badge-warn no-dot">{badges.pending}</span>
+                        {badges.overdue && <span className="badge badge-danger no-dot">{badges.overdue}</span>}
+                      </div>
+                      <div className="meta">{rowMeta(r, l)}</div>
+                    </div>
+                    <div className="row wrap" role="toolbar" aria-label={l.remActionsAria} style={{ justifyContent: "flex-end" }}>
+                      <Link className="btn btn-primary btn-sm" href={`/sequences/${r.sequenceId}`}>
+                        {l.remOpen}
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
     </main>
   );

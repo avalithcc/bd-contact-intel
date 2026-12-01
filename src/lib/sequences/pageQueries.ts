@@ -14,6 +14,7 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { emailAccount } from "@/db/schema";
 import { parseDbTimestamp } from "@/lib/db/timestamp";
+import { pendingReminderSql } from "./pendingReminderSql";
 import { normalizeSuppressionValue, type SuppressionRule } from "./suppression";
 import type { ContactMembership } from "./contactContext";
 import type { SequenceListRow } from "./listView";
@@ -69,8 +70,8 @@ async function readListRows(ownerCols: SQL, ownerJoin: SQL, where: SQL): Promise
              -- decides the state: sent is the only state with a reminder still pending, because step 1 went out and
              -- step 2 has not. releaseQueries moves sent to no_reply when step 2 is released, so no_reply is already done.
              -- It used to require the draft to exist, so a due reminder nobody had generated counted zero and the row
-             -- looked idle. stats.ts toStatMember states the same rule. (No backticks here: this is a JS template literal.)
-             (sm.state = 'sent' and d2.approved_at is null) as reminder_to_review,
+             -- looked idle. The rule lives in pendingReminderSql.ts; stats.ts toStatMember states it in TypeScript. (No backticks here: this is a JS template literal.)
+             ${pendingReminderSql("sm", "d2")} as reminder_to_review,
              -- The written half of that count, so the tooltip can split it into written and not yet written.
              (d2.id is not null) as reminder_drafted, ${companyNameColumnsSql}${ownerCols}
       from sequence s
