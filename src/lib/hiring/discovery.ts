@@ -46,19 +46,23 @@ export const PROBE_COOLDOWN_DAYS = 30;
 // getCandidateCompanies) — a company with any better-classified row is still
 // worth probing.
 //
-// `no_company` is NOT on this list, and that is a live inconsistency rather
-// than a decision. It is the synthetic bucket for a blank/null company
-// (src/lib/companyCategories.ts), so it carries strictly LESS signal than
-// `unclassified`, which is excluded — yet a single `no_company` row is enough
-// to keep a company whose every other row is `unclassified`. Measured
-// 2026-12-01: exactly 2 of 56 candidates rest on one (`cotensur`, `yaguar
-// wholesale`), both of which do have a company name, so their category is
-// stale rather than true. Adding `no_company` here is a one-word change that
-// drops the candidate count to 54; it is the owner's call, not a cleanup.
+// `no_company` joined the list on 2026-12-01, when the candidate pool started
+// reading `person` as well as `contact` and made the gap visible. It is the
+// synthetic bucket for a blank/null company (src/lib/companyCategories.ts), so
+// it carries strictly LESS signal than `unclassified`, which was already
+// excluded — yet a single `no_company` row was enough to keep a company whose
+// every other row was `unclassified`. Using "this person has no employer" as
+// evidence that an employer runs a job board is using a value that says the
+// opposite. It cost exactly 2 of 56 candidates, `cotensur` and `yaguar
+// wholesale`; both DO have a company name, so the right repair for those two
+// is a correct category, not a probe fed by a stale one.
 export const EXCLUDED_CATEGORIES: CompanyCategoryKey[] = [
   "independent",
   "other",
   "unclassified",
+  // Blank/null company: see the note above. Weaker than `unclassified`, and a
+  // company name that disagrees with it means the category is stale.
+  "no_company",
   // Software factories are competitors, not prospects: their openings are a
   // hiring signal for the wrong side of the market, and they flooded the
   // review queue on the first real run.
@@ -162,8 +166,9 @@ export interface CandidateCompany {
  * stale `independent` row outvoted a good `product_saas` one ('i' < 'p') and
  * the company was dropped — the opposite of what EXCLUDED_CATEGORIES
  * documents. `not bool_and(... in (excluded))` IS that contract, literally:
- * keep the company unless every row is low-signal. It yields 56 candidates
- * against 55 today.
+ * keep the company unless every row is low-signal. Measured on the day of the
+ * change: 55 candidates under `min()`, 56 under `bool_and`, and 54 once
+ * `no_company` joined EXCLUDED_CATEGORIES.
  *
  * `mode()` votes on the raw `company` spelling across BOTH tables, and
  * deliberately does not prefer the newer `person` spelling. `company_key` is

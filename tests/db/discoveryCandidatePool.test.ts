@@ -207,6 +207,20 @@ test("a company category-less in both tables is excluded, and so is a software f
   assert.equal(found.get(competitor), undefined);
 });
 
+test("a `no_company` row cannot rescue an otherwise category-less company", async () => {
+  const k = key("no-company-bucket");
+  // `no_company` is the synthetic bucket for a blank/null employer, so it is
+  // weaker evidence than `unclassified` — which is already excluded. Before it
+  // joined EXCLUDED_CATEGORIES one such row was enough to put a company in the
+  // probe queue, and it put two real ones there (`cotensur`, `yaguar
+  // wholesale`). `bool_and` makes every row's exclusion matter, so this is the
+  // assertion that holds the list itself honest.
+  await mkContacts(await mkBd(), k, 1, null);
+  await mkPeople(k, 2, "no_company");
+
+  assert.equal((await pool()).get(k), undefined);
+});
+
 test("one classified row keeps a company, from either table and whatever it sorts like", async () => {
   const viaContact = key("rescued-by-contact");
   const viaPerson = key("rescued-by-person");
