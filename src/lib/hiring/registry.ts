@@ -5,6 +5,7 @@ import { ashbySource } from "./ashby";
 import { smartRecruitersSource } from "./smartrecruiters";
 import { recruiteeSource } from "./recruitee";
 import { teamtailorSource } from "./teamtailor";
+import { workableSource } from "./workable";
 
 export type AtsKey =
   | "lever"
@@ -13,13 +14,14 @@ export type AtsKey =
   | "smartrecruiters"
   | "recruitee"
   | "teamtailor"
+  | "workable"
   | "workday"
   | "oracle_hcm";
 
 /**
  * Adapter registry keyed by `target_company.ats`. `lever`, `greenhouse`,
- * `ashby`, `smartrecruiters`, `recruitee` and `teamtailor` are implemented
- * (these are also exactly the six vendors src/lib/hiring/discovery.ts
+ * `ashby`, `smartrecruiters`, `recruitee`, `teamtailor` and `workable` are
+ * implemented (these are also exactly the vendors src/lib/hiring/discovery.ts
  * probes — discovery derives its probe list from `Object.keys(JOB_SOURCES)`
  * instead of keeping its own hardcoded vendor list, specifically so the two
  * can't drift apart again the way recruitee/teamtailor did here: discovery
@@ -42,4 +44,5 @@ export const JOB_SOURCES: Partial<Record<AtsKey, JobSource>> = {
   smartrecruiters: smartRecruitersSource,
   recruitee: recruiteeSource,
   teamtailor: teamtailorSource,
+  workable: workableSource,
 };
