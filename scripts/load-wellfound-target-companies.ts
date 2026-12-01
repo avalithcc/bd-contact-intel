@@ -22,11 +22,21 @@
  * company's name and belonged to an unrelated foreign company sharing an
  * acronym, so "the slug returns postings" is not evidence of identity.
  *
+ * A BETTER CHECK EXISTS FOR GREENHOUSE, found 2026-12-01 while resolving the two
+ * boards this script had left unverified. `GET boards-api.greenhouse.io/v1/boards/<slug>`
+ * returns the board OWNER'S NAME, which settles identity directly instead of
+ * inferring it from whether a role is still open:
+ *   greenhouse/checkr   -> name "Checkr"
+ *   greenhouse/paystand -> name "Paystand"
+ * Both had answered with ZERO title matches — their LATAM roles had simply
+ * closed — so the title heuristic was right to withhold and wrong about why.
+ * Paystand is independently confirmed twice over: its apply URLs are on its own
+ * domain (`paystand.com/job-listing/?gh_jid=...`) and the board still carries
+ * Guadalajara, Hermosillo and Ciudad de México, exactly the cities Wellfound
+ * published. Ashby has NO equivalent — its posting API returns only
+ * `apiVersion` and `jobs` — so an Ashby slug still needs the title match.
+ *
  * WHAT WAS DELIBERATELY LEFT OUT:
- *  - Checkr (greenhouse/checkr, 38 postings) and Paystand (greenhouse/paystand,
- *    26) answered with ZERO title matches. Probably the right companies with
- *    their LATAM roles already closed — but probably is not verified, and this
- *    is the exact failure mode above. They need a human to open the board.
  *  - AE Studio (greenhouse/aestudio) verified, and is a software development
  *    agency: a competitor, not a prospect. It carries 3 mailable people in the
  *    base, so it reads like a lead and is not one.
@@ -78,6 +88,9 @@ const VERIFIED: [string, AtsKey, string, number, string][] = [
   ["Alternative Payments", "ashby", "alternativepayments", 10, "Lead Software Engineer - Alti (AI)"],
   ["Moxie", "ashby", "moxie", 6, "Staff Product Engineer, Backend (LATAM)"],
   ["Nethermind", "ashby", "nethermind", 3, "IT Department Lead - Remote, Worldwide"],
+  // Added 2026-12-01 through the board-name endpoint above, not a title match.
+  ["Checkr", "greenhouse", "checkr", 38, "board name endpoint returns \"Checkr\""],
+  ["Paystand", "greenhouse", "paystand", 26, "board name endpoint returns \"Paystand\"; apply URLs on paystand.com"],
 ];
 
 async function main() {
