@@ -1,0 +1,60 @@
+import type { OutreachHistoryMessage } from "./messagePrompt";
+
+/** The `email_message` columns the history needs; the reader selects exactly these. */
+export interface EmailHistoryRow {
+  direction: string;
+  subject: string | null;
+  bodyText: string | null;
+  bodyTruncated: boolean;
+  sentAt: Date;
+}
+
+/**
+ * Maps `email_message` rows (newest first, as the reader fetches them) to the prompt's history, oldest to newest.
+ *
+ * Direction: 'outbound' is "sent" (the BD wrote it). EVERYTHING else is "received", not only 'inbound': the column is a
+ * free text field, and attributing an unknown row to the BD would make the model claim the BD said something the contact
+ * wrote. The prompt labels "received" as THEM, the safe side to err on. Automatic mail (bounces, out-of-office) never
+ * reaches here, the reader filters it in SQL.
+ *
+ * `bodyTruncated` rows are KEPT and used as they are. The cap (truncateBodyText.MAX_BODY_TEXT_BYTES, 256 KiB) cuts the
+ * END of a very long body, while the prompt only reads the first MAX_HISTORY_MESSAGE_CHARS (600) of each message, so a
+ * truncated body still holds every character the model will ever see. Dropping it would delete the very long thread the BD
+ * most needs to follow up on.
+ *
+ * Content is "Subject: ...\n\nbody" so a follow-up can see what the first mail was about; a row with neither a subject
+ * nor a body has nothing to react to and is dropped. Never mutates `rows`.
+ */
+export function emailRowsToHistory(rows: readonly EmailHistoryRow[]): OutreachHistoryMessage[] {
+  const history: OutreachHistoryMessage[] = [];
+  for (const r of [...rows].reverse()) {
+    const subject = r.subject?.trim() ?? "";
+    const body = r.bodyText?.trim() ?? "";
+    if (!subject && !body) continue;
+    history.push({
+      sentAt: r.sentAt,
+      direction: r.direction === "outbound" ? "sent" : "received",
+      content: [subject ? `Subject: ${subject}` : "", body].filter(Boolean).join("\n\n"),
+    });
+  }
+  return history;
+}
+
+/**
+ * Lays the fetched history over the input `buildPersonMessageInput` produced.
+ *
+ * This exists as its own named function ONLY so the override can be tested. The
+ * builder deliberately returns `history: []` and has no DB access (R6: it never
+ * reads message content), so the history has to be applied afterwards — and the
+ * spread order is the whole feature. Written the other way round,
+ * `{ history, ...built }`, the builder's empty array wins, every draft silently
+ * goes back to being a cold email, and NOTHING fails: no error, no type
+ * complaint, just a worse message. Inline in the action that was one reorder
+ * away from undoing the change with no test to catch it.
+ */
+export function withEmailHistory<T extends { history: OutreachHistoryMessage[] }>(
+  built: T,
+  history: OutreachHistoryMessage[],
+): T {
+  return { ...built, history };
+}

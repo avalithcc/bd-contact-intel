@@ -1,9 +1,9 @@
-import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { roleGroupVisibilityCondition } from "@/lib/contacts/roleVisibility";
 import { applyLaneFilters, type OutreachLane, type OutreachLaneSummary } from "@/lib/outreach/lanes";
 import { termContainsSql } from "@/lib/search/accentInsensitive";
 import { db } from "@/db";
-import { company, contact, conversation, message, person, personBdConnection, personIdMap } from "@/db/schema";
+import { company, contact, conversation, emailMessage, emailMessagePerson, message, person, personBdConnection, personIdMap } from "@/db/schema";
 import { isDormant } from "@/lib/queries";
 import { lastActivityRawSql } from "@/lib/contacts/lastActivityRawSql";
 import { previousContactRawSql } from "@/lib/contacts/previousContactRawSql";
@@ -15,6 +15,7 @@ import { parseDbTimestamp } from "@/lib/db/timestamp";
 import type { InlineLastActivityRaw } from "@/lib/contacts/inlineDerivedColumns";
 import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { OutreachHistoryMessage } from "./messagePrompt";
+import { emailRowsToHistory } from "./emailHistory";
 import {
   compareOutreachRows,
   DORMANT_MONTHS,
@@ -51,7 +52,7 @@ export type { HiringMatch, OutreachFilters, OutreachPage, OutreachRow, Relations
 // Fetched one row over messagePrompt's own MAX_HISTORY_MESSAGES cap, so a
 // thread with more history than the prompt actually uses is still detected
 // (harmless slack, not a truncation signal surfaced anywhere today).
-const HISTORY_FETCH_LIMIT = 20;
+export const HISTORY_FETCH_LIMIT = 20;
 
 /**
  * Most recent LinkedIn messages with one contact, oldest-to-newest, scoped
@@ -91,6 +92,53 @@ export async function getRecentOutreachHistory(
     direction: r.senderProfileKey === peerProfileKey ? "received" : "sent",
     content: r.content,
   }));
+}
+
+/**
+ * Most recent EMAIL messages between the signed-in BD and one person,
+ * oldest-to-newest (same shape and HISTORY_FETCH_LIMIT as the LinkedIn reader
+ * above) — feeds the record page's "Redactar con IA" so a second mail reads as
+ * a follow-up. R6 holds by construction: `bd_id = bdId` means a BD only ever
+ * reads mail of their OWN mailbox. A message belongs to the person through
+ * `email_message.person_id` (first match) OR `email_message_person` (every
+ * match, the only link a multi-recipient mail has), as a correlated EXISTS so
+ * it neither fans out nor needs a join. Machine-generated mail (bounces,
+ * out-of-office) is excluded. One statement; mapping rules are in
+ * emailRowsToHistory. `executor` exists so a test can run it in a transaction.
+ */
+export async function getRecentEmailHistory(
+  bdId: string,
+  personId: string,
+  executor: Pick<typeof db, "select"> = db,
+): Promise<OutreachHistoryMessage[]> {
+  const rows = await executor
+    .select({
+      direction: emailMessage.direction,
+      subject: emailMessage.subject,
+      bodyText: emailMessage.bodyText,
+      bodyTruncated: emailMessage.bodyTruncated,
+      sentAt: emailMessage.sentAt,
+    })
+    .from(emailMessage)
+    .where(
+      and(
+        eq(emailMessage.bdId, bdId),
+        eq(emailMessage.isAutomatic, false),
+        or(
+          eq(emailMessage.personId, personId),
+          exists(
+            executor
+              .select({ one: sql`1` })
+              .from(emailMessagePerson)
+              .where(and(eq(emailMessagePerson.emailMessageId, emailMessage.id), eq(emailMessagePerson.personId, personId))),
+          ),
+        ),
+      ),
+    )
+    .orderBy(desc(emailMessage.sentAt))
+    .limit(HISTORY_FETCH_LIMIT);
+
+  return emailRowsToHistory(rows);
 }
 
 /**

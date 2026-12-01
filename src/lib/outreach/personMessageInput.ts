@@ -8,7 +8,8 @@
  *
  * R6 (proposal: "non-admins never see another BD's conversation content"):
  * this builder never reads or forwards message content. `history` is
- * always `[]` — the only per-BD relationship data that crosses into the
+ * always `[]` (the calling action spreads the BD's OWN email history over it, see
+ * contacts/messageActions.ts) — the only per-BD relationship data that crosses into the
  * prompt is `connection` (counts/dates only), which comes from the
  * CALLING BD's own row, never another BD's.
  */

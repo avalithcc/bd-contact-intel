@@ -16,9 +16,11 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { person, personBdConnection, signal } from "@/db/schema";
 import { getCurrentBd } from "@/lib/queries";
+import { getRecentEmailHistory } from "@/lib/outreach/queries";
 import { getCompanyPostingsForKey } from "@/lib/hiring/queries";
 import { signatureWillFollow } from "@/lib/signature/compose";
 import { buildPersonMessageInput } from "@/lib/outreach/personMessageInput";
+import { withEmailHistory } from "@/lib/outreach/emailHistory";
 import { runGenerateOutreachMessage, type GenerateOutreachMessageResult } from "@/lib/outreach/generateMessage";
 import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { Locale } from "@/lib/i18n/locales";
@@ -104,11 +106,12 @@ export async function generatePersonOutreachMessageAction(
     channel,
   });
   // The signature is appended after generation on the one-off send path too (composeEmailBody), email only.
-  const input = { ...built, signatureFollows: channel === "email" && signatureWillFollow(me.signatureHtml) };
+  // History is read HERE, not in buildPersonMessageInput (which has no DB access and never touches message content,
+  // R6): the BD's OWN mailbox with this person only (bd_id = me.id), so a second mail is a follow-up, not another
+  // cold one. The LinkedIn variant of the same pattern is outreach/actions.ts.
+  // Read for either channel: prior email is context for a LinkedIn DM too.
+  const history = await getRecentEmailHistory(me.id, personId);
+  const input = { ...withEmailHistory(built, history), signatureFollows: channel === "email" && signatureWillFollow(me.signatureHtml) };
 
-  // historyCount is always 0 here (not signalBodies.length): the existing
-  // hint copy ("Tiene en cuenta N mensajes anteriores") describes prior
-  // CONVERSATION messages, which this variant never reads (R6) — reusing
-  // it for the signal-note count would misrepresent what was used.
-  return runGenerateOutreachMessage(input, 0);
+  return runGenerateOutreachMessage(input, history.length);
 }
