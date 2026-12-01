@@ -1267,6 +1267,23 @@ a:hover {
   font-size: var(--text-sm);
 }
 
+/* ReplyDialog's inline generate panel (mockups/generar-sin-salir.html): the
+   language control is a stacked label+select, so the row must bottom-align or
+   the button and the history hint float above the select.
+   `.row.` is load-bearing, not a flourish: layout.tsx imports this file BEFORE
+   design-system.css and neither uses @layer, so a bare `.reply-generate-row`
+   loses to `.row { align-items: center }` on source order at equal specificity.
+   The row needs no margin — `.dialog-body > * + *` already spaces the form. */
+.row.reply-generate-row {
+  align-items: flex-end;
+}
+.reply-generate-row .select {
+  width: 140px;
+}
+.reply-generate-row + .generate-message-error {
+  margin-top: var(--space-xs);
+}
+
 /* Inline "Español"/"English" choice shown before generating/regenerating —
    replaces the button in place, same row height as .secondary-btn so the
    layout doesn't jump. */

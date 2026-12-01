@@ -1632,7 +1632,6 @@ export function Timeline({
           error={replyError}
           onCancel={closeReply}
           generate={{
-            title: `${l.generateMessageCta} · ${personName}`,
             labels: messageLabels,
             boundAction: generatePersonOutreachMessageAction.bind(null, personId, locale),
           }}

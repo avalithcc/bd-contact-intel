@@ -29,3 +29,16 @@ export function splitEmailDraft(text: string): SplitEmailDraft {
   if (!match) return { subject: "", body: text.trim() };
   return { subject: match[1]!.trim(), body: match[2]!.trim() };
 }
+
+/**
+ * The body alone of a generated email draft, for a composer that already owns
+ * its subject (ReplyDialog: a thread reply's subject is re-derived server-side
+ * from the stored messages, so a generated one is never sent).
+ *
+ * `body` is the authoritative field when the generator set it; the fallback
+ * parses it back out of the combined `message`, which is what every result
+ * carries. Structural on purpose — no dependency on the generator's module.
+ */
+export function emailDraftBody(draft: { message: string; body?: string }): string {
+  return draft.body ?? splitEmailDraft(draft.message).body;
+}
