@@ -41,9 +41,20 @@ export const PROBE_COOLDOWN_DAYS = 30;
 // discovery: `independent` (a person, not a company with an ATS board),
 // `other` (doesn't fit any tracked industry — historically low signal), and
 // `unclassified` (no category signal at all to prioritize on). A company is
-// only excluded if EVERY contact row sharing its key falls in one of these
-// buckets (see the `having` clause in getCandidateCompanies) — a company
-// with any better-classified contact is still worth probing.
+// only excluded if EVERY row sharing its key — in `contact` or in `person` —
+// falls in one of these buckets (see the `having` clause in
+// getCandidateCompanies) — a company with any better-classified row is still
+// worth probing.
+//
+// `no_company` is NOT on this list, and that is a live inconsistency rather
+// than a decision. It is the synthetic bucket for a blank/null company
+// (src/lib/companyCategories.ts), so it carries strictly LESS signal than
+// `unclassified`, which is excluded — yet a single `no_company` row is enough
+// to keep a company whose every other row is `unclassified`. Measured
+// 2026-12-01: exactly 2 of 56 candidates rest on one (`cotensur`, `yaguar
+// wholesale`), both of which do have a company name, so their category is
+// stale rather than true. Adding `no_company` here is a one-word change that
+// drops the candidate count to 54; it is the owner's call, not a cleanup.
 export const EXCLUDED_CATEGORIES: CompanyCategoryKey[] = [
   "independent",
   "other",
@@ -105,17 +116,65 @@ export interface CandidateCompany {
 }
 
 /**
- * Distinct company keys across ALL BDs' contacts (shared universe — public
+ * Distinct company keys across ALL BDs' people (shared universe — public
  * company identity, not private contact data) that aren't already a target
  * company, haven't been probed in the last PROBE_COOLDOWN_DAYS, and aren't
- * exclusively low-signal categories — ordered by contact count descending
+ * exclusively low-signal categories — ordered by people count descending
  * so the companies most worth having a board for are probed first.
  *
- * `company_category` is a deterministic function of `company_key` (see
- * normalizeCompanyKey), so in practice every contact row sharing a key has
- * the same category; `min(coalesce(...))` in the HAVING clause is just
- * picking that (expected-uniform) value, not a real aggregation. `mode()`
- * picks the most common raw `company` spelling for display purposes.
+ * WHY THE POOL IS BOTH TABLES. This used to read `from contact` alone. Only
+ * the LinkedIn import still writes `contact`; it has not grown since
+ * 2026-11-05, while `person` is written every day — so a company whose people
+ * arrived through "Nuevo contacto" could never be probed. Measured 2026-12-01
+ * (scripts/measure/discovery-person-vs-contact.ts): 2,597 company keys existed
+ * only on `person`. Swapping one table for the other would have traded that
+ * blindness for a new one in the other direction — 193 keys exist only on
+ * `contact`, 24 of them with a category that passes the filter below. The
+ * union is the only form of this change that loses nothing.
+ *
+ * WHY `greatest()` AND NOT `count(*)`. `person` is the migration of `contact`
+ * plus everything created since: at the 12,354 keys both tables share, 19,890
+ * of 19,984 contact rows (99.5%) have a same-name person row at the same key.
+ * Summing the union would have reported 47,460 people where there are 27,944,
+ * nearly doubling every long-standing company and pushing it above the newer
+ * ones in the ORDER BY. Cross-table de-duplication is not available — 96.5% of
+ * contact rows have no email at all — so the per-table maximum is used
+ * instead: exact wherever one table's rows are a superset of the other's (the
+ * 99.5% case), and a floor, never an inflation, in the rest. `contact_count`
+ * is surfaced to a human in the review queue and stored on
+ * `board_candidate.contact_count`, so it has to be a number that means
+ * something.
+ *
+ * `merged_into_id is null` is the read-path filter every other `person` query
+ * applies (see src/lib/identity/merge.ts): a row that lost a merge is hidden
+ * everywhere, and must not keep a company in the probe queue on its own.
+ * `contact` has no such column — it predates merging.
+ *
+ * WHY THE HAVING CLAUSE IS `bool_and` AND NOT `min`. It used to read
+ * `min(coalesce(company_category, 'unclassified')) not in (excluded)`, on the
+ * stated grounds that `company_category` is a deterministic function of
+ * `company_key`, so every row sharing a key carries the same value and `min()`
+ * is picking it rather than aggregating. That premise is false: measured
+ * 2026-12-01, 694 keys hold more than one category inside a single table, and
+ * 47 keys have `contact` and `person` disagreeing — they are independently
+ * denormalized copies of the `company_category` lookup, written by different
+ * backfills, and this query now reads both. `min()` is alphabetical, so a
+ * stale `independent` row outvoted a good `product_saas` one ('i' < 'p') and
+ * the company was dropped — the opposite of what EXCLUDED_CATEGORIES
+ * documents. `not bool_and(... in (excluded))` IS that contract, literally:
+ * keep the company unless every row is low-signal. It yields 56 candidates
+ * against 55 today.
+ *
+ * `mode()` votes on the raw `company` spelling across BOTH tables, and
+ * deliberately does not prefer the newer `person` spelling. `company_key` is
+ * computed from `company` at import time and is not recomputed when someone
+ * edits the name, so the two can disagree: at `finerio connect` one person row
+ * reads "Endeavor" and one reads "Finerio Connect". Preferring `person` broke
+ * that tie toward "Endeavor" — a name the reviewer cannot reconcile with the
+ * slug being approved, since `generateSlugVariants` works off the KEY. Letting
+ * every row vote favours the spelling the key was derived from. The field is
+ * cosmetic either way: it reaches `target_company.display_name` and the review
+ * queue, never a probe URL.
  *
  * One query, LIMIT applied in SQL — no per-company round trip.
  */
@@ -127,22 +186,37 @@ export async function getCandidateCompanies(
     EXCLUDED_CATEGORIES.map((c) => sql`${c}`),
     sql`, `,
   );
+  // Rows from both tables, each tagged with its source so the aggregates below
+  // can stay per-table. Declared once and used twice (select and order by).
+  const people = sql`greatest(
+        count(*) filter (where c.src = 'contact'),
+        count(*) filter (where c.src = 'person')
+      )`;
 
   const rows = await db.execute<{
     company_key: string;
     display_name: string;
     contact_count: number;
   }>(sql`
+    with pool as (
+      select company_key, company, company_category, 'contact' as src
+      from contact
+      where company_key is not null and company_key != ''
+      union all
+      select company_key, company, company_category, 'person' as src
+      from person
+      where company_key is not null and company_key != ''
+        and merged_into_id is null
+    )
     select
       c.company_key as company_key,
       mode() within group (order by c.company) as display_name,
-      count(*)::int as contact_count
-    from contact c
+      ${people}::int as contact_count
+    from pool c
     -- Only to tell "never probed" from "probed and past cooldown" in the ORDER BY. company_probe is keyed by
     -- company_key, so this cannot fan the rows out, and the grouping is unchanged.
     left join company_probe cp_order on cp_order.company_key = c.company_key
-    where c.company_key is not null and c.company_key != ''
-      and not exists (
+    where not exists (
         select 1 from target_company tc where tc.company_key = c.company_key
       )
       and not exists (
@@ -162,7 +236,7 @@ export async function getCandidateCompanies(
           and cp.last_probed_at >= ${cooldownDate.toISOString()}::timestamptz
       )
     group by c.company_key
-    having min(coalesce(c.company_category, 'unclassified')) not in (${excluded})
+    having not bool_and(coalesce(c.company_category, 'unclassified') in (${excluded}))
     -- Never-probed companies come FIRST, and only then the densest.
     --
     -- Ordering by contact count alone starved the backlog. PROBE_COOLDOWN_DAYS is 30, the first sweep ran two months
@@ -171,7 +245,7 @@ export async function getCandidateCompanies(
     -- company_probe and left the never-probed count completely unmoved. The run was re-checking the same companies.
     --
     -- A re-probe is still worth doing (a company can adopt an ATS later), it just must not come before a first look.
-    order by (min(cp_order.last_probed_at) is null) desc, count(*) desc
+    order by (min(cp_order.last_probed_at) is null) desc, ${people} desc
     limit ${limit}
   `);
 
