@@ -82,3 +82,35 @@ test("the reference style follows the language: Spanish keeps its example, Engli
     assert.match(en, /Hi Gonzalo/);
   }
 });
+
+/**
+ * The empty-history branch used to end "— this is a first outreach." for EVERY purpose. On a reminder that flatly
+ * contradicts the rule a few lines above it, which tells the model this is "a reminder sent as a reply on the first
+ * email's thread". Told both, the model has to pick one, and the prompt gave it no way to know which.
+ *
+ * This only fires when a reminder genuinely has no stored mail — the narrow window where the step-1 send's
+ * email_message row is written late (classification failure, the Gmail sync writes it afterwards). Rare is not the
+ * same as harmless: that is precisely the draft nobody will look at twice.
+ */
+test("a reminder with no stored history is never told it is a first outreach", () => {
+  const { prompt } = buildOutreachMessagePrompt({ ...BASE, purpose: "reminder", history: [] });
+  assert.equal(prompt.includes("this is a first outreach"), false);
+  assert.match(prompt, /No earlier messages with this contact are on file/);
+  // And it must not invent what the first email said, which is the failure a vague nudge invites.
+  assert.match(prompt, /do NOT invent or paraphrase what the first email said/);
+});
+
+test("a FIRST message with no stored history still says so, and names no channel it has no data for", () => {
+  const { prompt } = buildOutreachMessagePrompt({ ...BASE, purpose: "first", history: [] });
+  assert.match(prompt, /No prior messages with this contact are on file — this is a first outreach\./);
+  assert.equal(prompt.includes("No prior LinkedIn conversation"), false);
+});
+
+test("the history block names the channel its messages actually came from", () => {
+  const asEmail = buildOutreachMessagePrompt({ ...BASE, historySource: "email" }).prompt;
+  const asLinkedin = buildOutreachMessagePrompt({ ...BASE, historySource: "linkedin" }).prompt;
+  assert.match(asEmail, /Prior email conversation with this contact/);
+  assert.equal(asEmail.includes("Prior LinkedIn conversation"), false);
+  assert.match(asLinkedin, /Prior LinkedIn conversation with this contact/);
+  assert.equal(asLinkedin.includes("Prior email conversation"), false);
+});

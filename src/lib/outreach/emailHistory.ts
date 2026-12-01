@@ -55,6 +55,9 @@ export function emailRowsToHistory(rows: readonly EmailHistoryRow[]): OutreachHi
 export function withEmailHistory<T extends { history: OutreachHistoryMessage[] }>(
   built: T,
   history: OutreachHistoryMessage[],
-): T {
-  return { ...built, history };
+): T & { historySource: "email" } {
+  // `historySource` travels WITH the messages, never set separately by the caller: the prompt names the channel of
+  // whatever is in this block, and the one thing that must never happen is the label drifting from the data. The other
+  // reader (/outreach, getRecentOutreachHistory) passes real LinkedIn messages and labels itself.
+  return { ...built, history, historySource: "email" };
 }

@@ -45,7 +45,10 @@ test("a first-step build receives the history too", async () => {
 test("a contact with no prior mail gets history [] and an input otherwise identical to the bare builder's", async () => {
   const input = await buildSequenceDraftInputWithHistory([ARGS, AUDIENCE, "reminder", {}, true], counting([]).read);
   assert.deepEqual(input!.history, []);
-  assert.deepEqual(input, buildSequenceDraftInput(ARGS, AUDIENCE, "reminder", {}, true));
+  // `historySource` is the ONLY field the wrapper adds beyond the history itself. Pinned by equality against the bare
+  // builder plus that one key, so a future field smuggled in here fails rather than reaching a live prompt unnoticed.
+  assert.deepEqual(input, { ...buildSequenceDraftInput(ARGS, AUDIENCE, "reminder", {}, true), historySource: "email" });
+  assert.equal(input!.historySource, "email", "the sequence path feeds mail, so the prompt must not call it LinkedIn");
 });
 
 // Named for what it checks. That the three real sites AGREE is pinned by them all calling one function, which the

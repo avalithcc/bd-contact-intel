@@ -43,9 +43,13 @@ const BASE: BuildOutreachMessagePromptInput = {
 
 export const CASES: Record<string, BuildOutreachMessagePromptInput> = {
   "email-es-cold": BASE,
+  // The email caller's history comes from the BD's own mailbox (getRecentEmailHistory), so the block must be labelled
+  // "Prior email conversation". Without `historySource` this case defaults to the LinkedIn label and the golden stops
+  // covering the very line this fixture is named for.
   "email-es-full": {
     ...BASE,
     company: COMPANY,
+    historySource: "email",
     history: [
       { sentAt: new Date("2024-02-01T10:00:00Z"), direction: "sent", content: "Hola Ana, como va?" },
       { sentAt: new Date("2024-02-03T10:00:00Z"), direction: "received", content: "Todo bien, ahora no es buen momento." },

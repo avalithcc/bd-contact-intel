@@ -2,7 +2,14 @@
  * Characterization test: pins, byte for byte, what buildOutreachMessagePrompt renders for the Spanish inputs the
  * live callers send (no `purpose`). The prompt is shared by five callers that generate the app's outreach
  * messages in production, and a regression there has no other test watching it. Goldens in
- * tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-11-20 for an intentional, owner-approved prompt
+ * tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-12-01 for an intentional, owner-approved prompt
+ * change: the history block NAMES ITS OWN CHANNEL. It said "Prior LinkedIn conversation" for every caller, but two of
+ * the three pass EMAIL (getRecentEmailHistory, used by the contact record and by Sequences since 2026-12-01) and only
+ * /outreach passes LinkedIn messages. A step 2 reminder — whose job is to follow up on a specific email — was being
+ * told that email was a LinkedIn chat. `historySource` now travels with the messages (withEmailHistory sets it, so the
+ * label cannot drift from the data) and `email-es-full` pins the email label. The empty branch also stopped naming a
+ * channel it has no data for, and no longer tells a REMINDER it is "a first outreach", which contradicted the reminder
+ * rule above it. `linkedin-es-full` is deliberately unchanged. Previously re-captured on 2026-11-20 for an intentional, owner-approved prompt
  * change: Spanish now REQUIRES the opening marks "¿" and "¡" on every channel, where the rule used to ban them, and
  * the exemplar's closing ask became the conditional "¿Tendrías 15 minutos...?". The ban was the cause of the missing
  * "¿" the owner reported on 2026-11-19; addSpanishOpeningMarks had been added to repair the output while this prompt
