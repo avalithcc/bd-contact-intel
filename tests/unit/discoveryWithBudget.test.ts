@@ -19,13 +19,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OUT_OF_TIME, withBudget } from "@/lib/hiring/budget";
 
-// `unref` so a slow promise that the budget abandoned does not hold the test
-// process open: an earlier version left a 5s timer behind and the file took
-// 5.1s to exit for no reason.
-const after = <T,>(ms: number, value: T) =>
+/**
+ * A timer the test AWAITS, so it must keep the event loop alive. An earlier
+ * version called `.unref()` on every timer here to stop a 5s one holding the
+ * file open — and that cancelled two tests on Node 22 while passing on Node 24,
+ * because an unref'd timer lets the process exit out from under a test that is
+ * still waiting on it (`failureType: 'cancelledByParent'`). Only work that is
+ * MEANT to be abandoned gets `unref`; see `abandoned` below.
+ */
+const after = <T,>(ms: number, value: T) => new Promise<T>((r) => setTimeout(() => r(value), ms));
+
+/**
+ * Work the budget is expected to abandon. Nothing ever awaits its result, so
+ * `unref` is correct here and is what keeps the file from idling for its full
+ * duration after the assertions are done.
+ */
+const abandoned = <T,>(ms: number, value: T) =>
   new Promise<T>((r) => {
     setTimeout(() => r(value), ms).unref();
   });
+
 const isOutOfTime = (v: unknown) => v === OUT_OF_TIME;
 
 test("work that finishes inside the budget resolves with its own value", async () => {
@@ -42,7 +55,7 @@ test("a falsy result is passed through, not mistaken for a timeout", async () =>
 
 test("work slower than the budget yields OUT_OF_TIME instead of waiting for it", async () => {
   const started = Date.now();
-  const result = await withBudget(after(5_000, "too late"), 20);
+  const result = await withBudget(abandoned(5_000, "too late"), 20);
   assert.ok(isOutOfTime(result), `expected OUT_OF_TIME, got ${String(result)}`);
   // The point of the helper: it returns on the budget, not on the work.
   assert.ok(Date.now() - started < 1_000, "must not have waited for the slow work");
@@ -51,8 +64,8 @@ test("work slower than the budget yields OUT_OF_TIME instead of waiting for it",
 test("a budget of zero or less yields OUT_OF_TIME", async () => {
   // `remaining` is computed as `deadline - Date.now()`, so a run that is
   // already past its deadline hands this helper a non-positive number.
-  assert.ok(isOutOfTime(await withBudget(after(5_000, "x"), 0)));
-  assert.ok(isOutOfTime(await withBudget(after(5_000, "x"), -1)));
+  assert.ok(isOutOfTime(await withBudget(abandoned(5_000, "x"), 0)));
+  assert.ok(isOutOfTime(await withBudget(abandoned(5_000, "x"), -1)));
 });
 
 test("a budget past setTimeout's 32-bit limit is clamped, not fired immediately", async () => {
