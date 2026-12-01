@@ -4,6 +4,7 @@ import { boardCandidate, companyProbe, discoveryRun, targetCompany } from "@/db/
 import type { CompanyCategoryKey } from "@/lib/companyCategories";
 import type { JobSource } from "./types";
 import { JOB_SOURCES, type AtsKey } from "./registry";
+import { OUT_OF_TIME, withBudget } from "./budget";
 import { classifyMarket, type MarketKey } from "./markets";
 
 /**
@@ -555,6 +556,19 @@ export interface DiscoveryRunResult {
   hits: number;
   status: "ok" | "error";
   error?: string;
+  /**
+   * The run stopped on its wall-clock budget with candidates still unprobed,
+   * rather than because it had worked through them all. The cron route returns
+   * this result as its JSON body, so a run that keeps ending early is visible
+   * without reading the database.
+   *
+   * NOT an alarm: on a day with real backlog this is the expected steady state,
+   * since the unprobed companies keep no cooldown and the next run takes them.
+   * It is false when the loop ends on its own and when it stops on `limit` — a
+   * different bound — so it answers "did the clock cut this run short", nothing
+   * more. It also cannot be true alongside `status: "error"`.
+   */
+  outOfTime: boolean;
 }
 
 /**
@@ -588,16 +602,36 @@ export async function runDiscovery(
 
   let companiesProbed = 0;
   let hits = 0;
+  // True when the run stopped because its wall clock ran out rather than
+  // because it had probed every candidate. Reported to the caller (the cron
+  // route logs the result) but NOT written to `discovery_run.status`, which
+  // the /discovery screen reads as a two-value 'ok' | 'error'.
+  let outOfTime = false;
 
   try {
     const candidates = await getCandidateCompanies(limit);
 
     for (const candidate of candidates) {
-      if (Date.now() >= deadline) break;
+      // The budget that is actually left, not just "are we past the deadline":
+      // see withBudget for why one company must not be allowed to outlive it.
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        // Same meaning as losing the race below: the clock stopped the run with
+        // candidates still in hand. A loop that ends on its own leaves this
+        // false, and so does one that stops on `limit` — a different bound.
+        outOfTime = true;
+        break;
+      }
 
       try {
+        const hit = await withBudget(probeCompany(candidate), remaining);
+        if (hit === OUT_OF_TIME) {
+          // Deliberately not counted and not recorded: the company was never
+          // fully probed, so it keeps no cooldown and the next run picks it up.
+          outOfTime = true;
+          break;
+        }
         companiesProbed++;
-        const hit = await probeCompany(candidate);
         if (hit) hits++;
         await recordProbe(candidate.companyKey, hit);
       } catch {
@@ -605,6 +639,7 @@ export async function runDiscovery(
         // counted as probed; if its company_probe row failed to write, the
         // cooldown window simply won't apply to it and it'll be retried
         // (probed twice) on the next run, which is harmless.
+        companiesProbed++;
       }
     }
 
@@ -613,13 +648,13 @@ export async function runDiscovery(
       .set({ finishedAt: new Date(), companiesProbed, hits, status: "ok" })
       .where(eq(discoveryRun.id, runId));
 
-    return { companiesProbed, hits, status: "ok" };
+    return { companiesProbed, hits, status: "ok", outOfTime };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     await db
       .update(discoveryRun)
       .set({ finishedAt: new Date(), companiesProbed, hits, status: "error", error })
       .where(eq(discoveryRun.id, runId));
-    return { companiesProbed, hits, status: "error", error };
+    return { companiesProbed, hits, status: "error", error, outOfTime };
   }
 }
