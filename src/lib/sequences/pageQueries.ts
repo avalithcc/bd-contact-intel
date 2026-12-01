@@ -64,10 +64,15 @@ async function readListRows(ownerCols: SQL, ownerJoin: SQL, where: SQL): Promise
   const rows = rowsOf<Row>(
     await db.execute(sql`
       select s.id::text as id, s.name, s.created_at, s.daily_send_cap, s.schedule, sm.state, (d.id is not null) as has_draft, d.scheduled_for, sm.sent_at, sm.discard_reason,
-             -- A step 2 reminder that is written but not yet approved: the work a member in the sent state still carries.
-             -- It was invisible on this screen, so a Sequence with six sent members and four unapproved reminders
-             -- looked exactly like one with nothing left to do. (No backticks here: this lives in a JS template literal.)
-             (d2.id is not null and d2.approved_at is null) as reminder_to_review, ${companyNameColumnsSql}${ownerCols}
+             -- A pending step 2 reminder: a member in the sent state with no APPROVED reminder, whether or not the draft
+             -- was ever written (a missing d2 yields a null approved_at on this left join). This is the ONE place that
+             -- decides the state: sent is the only state with a reminder still pending, because step 1 went out and
+             -- step 2 has not. releaseQueries moves sent to no_reply when step 2 is released, so no_reply is already done.
+             -- It used to require the draft to exist, so a due reminder nobody had generated counted zero and the row
+             -- looked idle. stats.ts toStatMember states the same rule. (No backticks here: this is a JS template literal.)
+             (sm.state = 'sent' and d2.approved_at is null) as reminder_to_review,
+             -- The written half of that count, so the tooltip can split it into written and not yet written.
+             (d2.id is not null) as reminder_drafted, ${companyNameColumnsSql}${ownerCols}
       from sequence s
       ${ownerJoin}
       left join sequence_member sm on sm.sequence_id = s.id

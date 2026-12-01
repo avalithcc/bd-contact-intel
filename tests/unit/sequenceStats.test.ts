@@ -151,7 +151,7 @@ test("the rate is 0, not NaN, when nothing went out", () => {
 });
 
 test("toStatMember carries sentAt and discardReason from the detail member, so the screen's tile sees them", () => {
-  const d = { state: "discarded" as const, sentAt: SENT_AT, discardReason: "bounce", draft: null };
+  const d = { state: "discarded" as const, sentAt: SENT_AT, discardReason: "bounce", draft: null, reminder: null };
   const s = sequenceStats([toStatMember(d)]);
   assert.equal(s.sent, 1);
   assert.equal(s.notContactable, 1);

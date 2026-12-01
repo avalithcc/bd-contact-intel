@@ -121,8 +121,8 @@ export function SequenceListView({ rows, labels: l, now, admin = null }: { rows:
                   {/* The work a "sent" member still carries. Without it the row looks idle, and the reminders sit
                       unapproved where nobody goes looking. Warn, not neutral: this is something to do, not a state. */}
                   {v.remindersToReview > 0 && (
-                    <span className="badge badge-warn no-dot" title={l.listRemindersToReviewTitle}>
-                      {fill(l.listRemindersToReview, { n: String(v.remindersToReview) })}
+                    <span className="badge badge-warn no-dot" title={fill(l.listRemindersToReviewTitle, { written: v.remindersWritten, missing: v.remindersNotWritten })}>
+                      {one(v.remindersToReview, l.listRemindersToReview, l.listRemindersToReviewOne)}
                     </span>
                   )}</div><div className="meta">{companiesLine(v.companies, l)}</div></div></td>
                 {admin && <td>{v.owner && <><span className="owner-chip"><Avatar id={v.owner.id} initials={initialsFromName(v.owner.name)} variant="bd" size="sm" />{v.owner.name}</span>{own && <> <span className="meta">{l.listOwnerMe}</span></>}</>}</td>}

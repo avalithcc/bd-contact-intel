@@ -66,7 +66,9 @@ async function main() {
       select stage,
              count(*)::int as n,
              max(extract(day from now() - reminder_due_at))::int as oldest_days,
-             min(counted) as counted
+             -- string_agg, NOT min(): with mixed values min() silently reports
+             -- one stage as wholly uncounted when only part of it is.
+             string_agg(distinct counted, '/') as counted
       from m
       group by stage
       order by n desc
@@ -77,6 +79,41 @@ async function main() {
       `  ${String(s.n).padStart(3)}  ${s.stage.padEnd(42)} oldest overdue: ${s.oldest_days ?? "-"}d   counted by the Secuencias list: ${s.counted}`,
     );
   }
+
+  // What each candidate definition of the badge would count. The one shipped
+  // today ignores due-ness entirely (stats.ts: `reminder != null &&
+  // approvedAt === null`), so widening it to include the missing drafts must
+  // be checked against due-ness too, or the badge gains future work it cannot
+  // act on — or loses rows it counts today.
+  console.log("\n=== what each badge definition would count ===");
+  const [defs] = [
+    ...(await db.execute<{
+      shipped: number;
+      due_and_unapproved: number;
+      any_unapproved: number;
+      not_due_with_draft: number;
+      due_no_draft: number;
+    }>(sql`
+      with m as (
+        select sm.reminder_due_at, d.id as draft_id, d.approved_at
+        from sequence_member sm
+        left join sequence_draft d on d.sequence_member_id = sm.id and d.step = 2
+        where sm.state = 'sent'
+      )
+      select
+        count(*) filter (where draft_id is not null and approved_at is null)::int as shipped,
+        count(*) filter (where reminder_due_at < now() and approved_at is null)::int as due_and_unapproved,
+        count(*) filter (where approved_at is null)::int as any_unapproved,
+        count(*) filter (where reminder_due_at >= now() and draft_id is not null and approved_at is null)::int as not_due_with_draft,
+        count(*) filter (where reminder_due_at < now() and draft_id is null)::int as due_no_draft
+      from m
+    `)),
+  ];
+  console.log(`  shipped today  (draft exists, unapproved; due-ness ignored) : ${defs?.shipped}`);
+  console.log(`  proposed       (DUE and unapproved, draft or not)           : ${defs?.due_and_unapproved}`);
+  console.log(`  widest         (unapproved, due-ness ignored)              : ${defs?.any_unapproved}`);
+  console.log(`  -> would JOIN the count (due, no draft yet)                : ${defs?.due_no_draft}`);
+  console.log(`  -> would LEAVE the count (not due yet, draft already there): ${defs?.not_due_with_draft}`);
 
   // Who they are, so the owner can act on them by name.
   console.log("\n=== the overdue ones, by name ===");

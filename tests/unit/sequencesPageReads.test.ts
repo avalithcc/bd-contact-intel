@@ -40,8 +40,8 @@ test("a member's draft flag and release instant survive the grouping (the queue 
   const at = new Date("2026-10-02T13:00:00Z");
   const [row] = groupListRows([listRow("a", { state: "approved", has_draft: true, scheduled_for: at }), listRow("a", { state: "discarded", has_draft: false, sent_at: at, discard_reason: "bounce" })]);
   assert.deepEqual(row.members, [
-    { state: "approved", hasDraft: true, scheduledFor: at, sentAt: null, discardReason: null, reminderToReview: false },
-    { state: "discarded", hasDraft: false, scheduledFor: null, sentAt: at, discardReason: "bounce", reminderToReview: false },
+    { state: "approved", hasDraft: true, scheduledFor: at, sentAt: null, discardReason: null, reminderToReview: false, reminderDrafted: false },
+    { state: "discarded", hasDraft: false, scheduledFor: null, sentAt: at, discardReason: "bounce", reminderToReview: false, reminderDrafted: false },
   ]);
 });
 
@@ -57,6 +57,8 @@ test("an unapproved step 2 reminder survives the grouping as reminderToReview", 
     listRow("a", { state: "sent", has_draft: true }),
   ]);
   assert.deepEqual(row.members.map((m) => m.reminderToReview), [true, false, false], "absent reads as false, never as true");
+  const [d] = groupListRows([listRow("a", { state: "sent", reminder_to_review: true, reminder_drafted: true }), listRow("a", { state: "sent", reminder_to_review: true })]);
+  assert.deepEqual(d.members.map((m) => m.reminderDrafted), [true, false], "reminder_drafted survives, absent reads as false");
 });
 
 // --- picker: non-addable candidates stay, with a reason ----------------------------------------------------------

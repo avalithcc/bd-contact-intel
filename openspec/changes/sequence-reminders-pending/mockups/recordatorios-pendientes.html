@@ -60,7 +60,7 @@
 
 <div class="grid-3 mb-lg">
   <div class="stat"><div class="label">Cuenta hoy</div><div class="value">11</div><div class="foot">borrador escrito, sin aprobar</div></div>
-  <div class="stat warn"><div class="label">Invisibles</div><div class="value">9</div><div class="foot">vencidos, sin borrador escrito</div></div>
+  <div class="stat warn"><div class="label">Invisibles</div><div class="value">10</div><div class="foot">sin borrador escrito — 9 ya vencidos</div></div>
   <div class="stat accent"><div class="label">Deberían contarse</div><div class="value">21</div><div class="foot">todo recordatorio sin aprobar</div></div>
 </div>
 
@@ -70,24 +70,25 @@
   <div class="table-wrap"><table class="data">
     <thead><tr><th>Secuencia</th><th>Contactos</th><th>Estado</th></tr></thead>
     <tbody>
-      <tr><td><span class="strong">Descubrimiento automático</span></td><td>24 contactos</td><td><span class="badge badge-warn no-dot">5 recordatorios por aprobar</span></td></tr>
+      <tr><td><span class="strong">Descubrimiento automático</span></td><td>24 contactos</td><td><span class="badge badge-warn no-dot">7 recordatorios por aprobar</span></td></tr>
       <tr><td><span class="strong">Logística y Transporte #1</span></td><td>12 contactos</td><td><span class="badge badge-warn no-dot">3 recordatorios por aprobar</span></td></tr>
       <tr><td><span class="strong">Florida + US · octubre</span></td><td>9 contactos</td><td><span class="badge badge-warn no-dot">1 recordatorios por aprobar</span></td></tr>
     </tbody>
   </table></div>
-  <p class="meta mt-lg" style="margin-bottom:0">Diez, seis y dos están vencidos. El badge muestra cinco, tres y uno. Y «1 recordatorios» tampoco concuerda en número.</p>
+  <p class="meta mt-lg" style="margin-bottom:0">Trece, seis y dos están esperando. El badge muestra siete, tres y uno: le faltan los diez que nadie escribió todavía. Y «1 recordatorios» tampoco concuerda en número.</p>
 </div></div>
 
 <div class="card mb-lg"><div class="card-header"><h3>Propuesto</h3></div><div class="card-body">
   <div class="table-wrap"><table class="data">
     <thead><tr><th>Secuencia</th><th>Contactos</th><th>Estado</th></tr></thead>
     <tbody>
-      <tr><td><span class="strong">Descubrimiento automático</span></td><td>24 contactos</td><td><span class="badge badge-warn no-dot" title="5 escritos esperando tu aprobación, 5 todavía sin escribir. Hasta que salgan, esos contactos recibieron solo el primer correo.">10 recordatorios pendientes</span></td></tr>
-      <tr><td><span class="strong">Logística y Transporte #1</span></td><td>12 contactos</td><td><span class="badge badge-warn no-dot" title="3 escritos esperando tu aprobación, 3 todavía sin escribir.">6 recordatorios pendientes</span></td></tr>
-      <tr><td><span class="strong">Florida + US · octubre</span></td><td>9 contactos</td><td><span class="badge badge-warn no-dot" title="1 escrito esperando tu aprobación, 1 todavía sin escribir.">2 recordatorios pendientes</span></td></tr>
+      <tr><td><span class="strong">Descubrimiento automático</span></td><td>24 contactos</td><td><span class="badge badge-warn no-dot" title="Escritos y esperando tu aprobación: 7. Todavía sin escribir: 6. Hasta que los apruebes, esos contactos recibieron solo el primer correo.">13 recordatorios pendientes</span></td></tr>
+      <tr><td><span class="strong">Logística y Transporte #1</span></td><td>12 contactos</td><td><span class="badge badge-warn no-dot" title="Escritos y esperando tu aprobación: 3. Todavía sin escribir: 3. Hasta que los apruebes, esos contactos recibieron solo el primer correo.">6 recordatorios pendientes</span></td></tr>
+      <tr><td><span class="strong">Florida + US · octubre</span></td><td>9 contactos</td><td><span class="badge badge-warn no-dot" title="Escritos y esperando tu aprobación: 1. Todavía sin escribir: 1. Hasta que los apruebes, esos contactos recibieron solo el primer correo.">2 recordatorios pendientes</span></td></tr>
     </tbody>
   </table></div>
   <p class="meta mt-lg" style="margin-bottom:0">Mismo badge, mismo color, mismo lugar. Cambia la cuenta, la palabra <span class="mono">por aprobar</span> &rarr; <span class="mono">pendientes</span>, y el globo de ayuda parte el número en sus dos etapas. Se arregla también el singular.</p>
+  <div class="alert alert-neutral mt-lg"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><div><strong>El globo de ayuda no dice «7 escritos, 6 sin escribir».</strong> Dos números que cambian de uno a muchos por separado necesitarían cuatro textos más por idioma, y cualquier descuido produce «1 escritos». La forma <span class="mono">Escritos&nbsp;y&nbsp;esperando&nbsp;tu&nbsp;aprobación:&nbsp;7.</span> dice lo mismo y no depende del número.</div></div>
 </div></div>
 
 <h2 class="mb-lg">3 · Por qué «pendientes» y no dos badges</h2>
@@ -98,14 +99,14 @@
 </ul>
 
 <h2 class="mb-lg mt-lg">4 · La decisión que te toca</h2>
-<div class="alert alert-warn mb-lg"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg><div><strong>¿El badge cuenta solo los vencidos, o todo recordatorio sin aprobar?</strong> Recomiendo <strong>todo sin aprobar (21)</strong>, porque es lo que el globo de ayuda ya promete y porque un borrador escrito antes de tiempo es trabajo que podés hacer hoy.</div></div>
+<div class="alert alert-success mb-lg"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><div><strong>DECIDIDO (2026-12-01): todo recordatorio sin aprobar, 21.</strong> Es lo que el globo de ayuda ya prometía, y un borrador escrito antes de tiempo es trabajo que se puede aprobar hoy. Por eso la tabla de arriba dice 13 para «Descubrimiento automático» y no 10: diez de sus trece están vencidos, y los otros tres también se pueden aprobar ya.</div></div>
 
 <div class="table-wrap mb-lg"><table class="data">
   <thead><tr><th>Definición</th><th>Cuenta</th><th>Qué pasa</th></tr></thead>
   <tbody>
-    <tr><td>Hoy: borrador escrito y sin aprobar</td><td><span class="strong">11</span></td><td>9 vencidos quedan invisibles</td></tr>
-    <tr><td>Solo vencidos, con borrador o sin él</td><td><span class="strong">18</span></td><td>Suma los 9, pero <strong>pierde 2</strong> borradores ya escritos que todavía no vencen y que podrías aprobar hoy</td></tr>
-    <tr><td><span class="strong">Recomendado</span>: todo sin aprobar</td><td><span class="strong">21</span></td><td>Coincide con el globo de ayuda. No pierde nada</td></tr>
+    <tr><td>Hoy: borrador escrito y sin aprobar</td><td><span class="strong">11</span></td><td>10 quedan invisibles, 9 de ellos ya vencidos</td></tr>
+    <tr><td>Solo vencidos, con borrador o sin él</td><td><span class="strong">18</span></td><td>Suma los 9 vencidos sin escribir, pero <strong>pierde 2</strong> borradores ya escritos que todavía no vencen y que podrías aprobar hoy</td></tr>
+    <tr><td><span class="strong">ELEGIDO</span>: todo sin aprobar</td><td><span class="strong">21</span></td><td>Coincide con el globo de ayuda. No pierde nada</td></tr>
   </tbody>
 </table></div>
 

@@ -23,19 +23,28 @@ export type StatMember = {
   scheduledFor: Date | null;
   /** When step 1 went out; null if it never did. Drives "Enviados" and "No contactables". */
   sentAt: Date | null;
-  /** A written step 2 reminder is waiting for approval: a member in the sent state carrying one is not idle.
-   * Optional because only the LIST reads it — the detail screen renders the reminder itself and has no such notion,
-   * so absent there is the truth rather than a `false` someone has to remember to pass. */
+  /** A step 2 reminder is pending: the member is in the sent state and has no approved reminder, written or not.
+   * Optional on the TYPE because the list read (pageReads.ts) is the only producer that selects it, but every caller
+   * of `toStatMember` must now supply the reminder it derives from — see that function. */
   reminderToReview?: boolean;
+  /** A step 2 reminder draft exists (approved or not). Splits the pending count into written and not yet written. */
+  reminderDrafted?: boolean;
   /** Why the member was discarded (`bounce`, `opt_out`, ...); null when it was not. */
   discardReason: string | null;
 };
 
-/** The one mapping from a detail member to what the stats read, so the screen cannot drop `sentAt` or `discardReason`. */
-export function toStatMember(m: { state: MemberState; sentAt: Date | null; discardReason: string | null; draft: { scheduledFor: Date | null } | null; reminder?: { approvedAt: Date | null } | null }): StatMember {
-  // The DETAIL screen shows the reminder itself, so this count is only for the list; `reminder` is optional and
-  // absent there rather than faked.
-  return { state: m.state, hasDraft: m.draft !== null, scheduledFor: m.draft?.scheduledFor ?? null, sentAt: m.sentAt, discardReason: m.discardReason, reminderToReview: m.reminder != null && m.reminder.approvedAt === null };
+/**
+ * The one mapping from a detail member to what the stats read, so the screen cannot drop `sentAt` or `discardReason`.
+ *
+ * `reminder` is REQUIRED, deliberately. It used to be optional, and the detail screen called this as
+ * `detail.members.map(toStatMember)` — but a detail member names that field `reminderDraft`, so `reminder` arrived
+ * `undefined` and every sent member silently read as "reminder never written". Nothing consumed it yet, which is
+ * exactly why it would have been found late. Required, the compiler asks each caller what the reminder is.
+ */
+export function toStatMember(m: { state: MemberState; sentAt: Date | null; discardReason: string | null; draft: { scheduledFor: Date | null } | null; reminder: { approvedAt: Date | null } | null }): StatMember {
+  // A pending reminder is a member in the sent state with no APPROVED reminder, written or not: the SAME rule as
+  // reminder_to_review in pageQueries.ts. Two definitions that disagree is the failure mode, so change both together.
+  return { state: m.state, hasDraft: m.draft !== null, scheduledFor: m.draft?.scheduledFor ?? null, sentAt: m.sentAt, discardReason: m.discardReason, reminderToReview: m.state === "sent" && !(m.reminder != null && m.reminder.approvedAt !== null), reminderDrafted: m.reminder != null };
 }
 
 const UNCONTACTABLE_REASONS = ["bounce", "opt_out"];

@@ -12,6 +12,7 @@ import { describe, it } from "node:test";
 import { listView } from "@/lib/sequences/listView";
 import { CLOSED_STATES, MEMBER_STATES } from "@/lib/sequences/memberState";
 import { DEFAULT_SCHEDULE } from "@/lib/sequences/schedule";
+import { toStatMember } from "@/lib/sequences/stats";
 
 const member = (state: string, over: Record<string, unknown> = {}) =>
   ({ state, hasDraft: true, approvedAt: null, scheduledFor: null, sentAt: null, ...over }) as never;
@@ -62,26 +63,17 @@ describe("the Terminada badge", () => {
 
 /**
  * The two badges on a row must never contradict each other. A member can reach a closed state with its step 2
- * reminder never approved — the reply window shut and that reminder will never go out — so counting it produced a row
- * reading "Terminada" and "2 recordatorios por aprobar" at once. Caught by running the real read against production,
- * not by the unit tests, which is why this one exists.
+ * reminder never approved: the reply window shut and that reminder will never go out. The exclusion now lives in the
+ * SQL (reminder_to_review requires the sent state), so a closed member arrives here with the flag false. Built through
+ * toStatMember, the same rule, so this checks the rule and not a hand-set flag.
  */
 describe("the reminder count and the finished badge cannot contradict", () => {
-  it("ignores an unapproved reminder on a closed member: it is not work anyone can do", () => {
-    const view = listView([rowOf([member("no_reply", { reminderToReview: true }), member("discarded", { reminderToReview: true })])]);
-    assert.equal(view.rows[0]!.finished, true);
-    assert.equal(view.rows[0]!.remindersToReview, 0, "a finished sequence can never show pending work");
-  });
-
-  it("counts one on a member still open", () => {
-    const view = listView([rowOf([member("sent", { reminderToReview: true }), member("discarded", { reminderToReview: true })])]);
-    assert.equal(view.rows[0]!.finished, false);
-    assert.equal(view.rows[0]!.remindersToReview, 1, "only the open member's reminder is real work");
-  });
+  const pendingOf = (state: string) =>
+    toStatMember({ state: state as never, sentAt: null, discardReason: null, draft: { scheduledFor: null }, reminder: { approvedAt: null } });
 
   it("holds for every state: a finished row always reports zero", () => {
     for (const state of MEMBER_STATES) {
-      const view = listView([rowOf([member(state, { reminderToReview: true })])]);
+      const view = listView([rowOf([pendingOf(state)])]);
       if (view.rows[0]!.finished) assert.equal(view.rows[0]!.remindersToReview, 0, `"${state}" contradicts itself`);
     }
   });

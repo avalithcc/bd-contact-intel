@@ -31,7 +31,9 @@ export function SequenceDetailView({ detail, labels, now, onAction, viewerBdId, 
   // An admin reads another BD's Sequence (audited): the cards must not word its approvals as the reader's own.
   const readOnly = isReadOnlyView(viewerBdId, detail.ownerBdId);
   const ownView = !readOnly;
-  const stats = sequenceStats(detail.members.map(toStatMember));
+  // `reminderDraft` is this screen's name for the step 2 reminder; toStatMember calls it `reminder`. Passed by hand
+  // because `map(toStatMember)` fed it nothing and every sent member read as "reminder never written".
+  const stats = sequenceStats(detail.members.map((m) => toStatMember({ ...m, reminder: m.reminderDraft })));
   return (
     <>
       {readOnly && (
