@@ -6,7 +6,7 @@
  * a JS Date in the template.
  */
 import { sql, type SQL } from "drizzle-orm";
-import { pendingReminderSql } from "./pendingReminderSql";
+import { daysOverdueReminderSql, overdueReminderSql, pendingReminderSql } from "./pendingReminderSql";
 
 export interface PendingReminderRow {
   sequenceId: string;
@@ -25,8 +25,8 @@ export function buildPendingRemindersQuery(bdId: string): SQL {
            count(*)::int as pending,
            (count(*) filter (where d2.id is not null))::int as written,
            (count(*) filter (where d2.id is null))::int as not_written,
-           (count(*) filter (where sm.reminder_due_at < now()))::int as overdue,
-           coalesce(max(floor(extract(epoch from (now() - sm.reminder_due_at)) / 86400)) filter (where sm.reminder_due_at < now()), 0)::int as oldest_overdue_days
+           (count(*) filter (where ${overdueReminderSql("sm")}))::int as overdue,
+           coalesce(max(${daysOverdueReminderSql("sm")}) filter (where ${overdueReminderSql("sm")}), 0)::int as oldest_overdue_days
     from sequence s
     join sequence_member sm on sm.sequence_id = s.id
     left join sequence_draft d2 on d2.sequence_member_id = sm.id and d2.step = 2

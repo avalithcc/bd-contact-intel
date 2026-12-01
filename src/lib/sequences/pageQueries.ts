@@ -14,7 +14,7 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { emailAccount } from "@/db/schema";
 import { parseDbTimestamp } from "@/lib/db/timestamp";
-import { pendingReminderSql } from "./pendingReminderSql";
+import { daysOverdueReminderSql, overdueReminderSql, pendingReminderSql } from "./pendingReminderSql";
 import { normalizeSuppressionValue, type SuppressionRule } from "./suppression";
 import type { ContactMembership } from "./contactContext";
 import type { SequenceListRow } from "./listView";
@@ -37,8 +37,14 @@ const date = (v: unknown): Date | null => (v == null ? null : parseDbTimestamp(v
  * is handed, so a cut list would report a smaller roster than exists (the same reason detailQueries.ts refuses to
  * truncate). A BD's own Sequences are hand-picked rosters of tens of people.
  */
-export async function listSequencesForBd(bdId: string): Promise<SequenceListRow[]> {
-  return readListRows(sql``, sql``, sql`where s.owner_bd_id = ${bdId}::uuid`);
+export async function listSequencesForBd(
+  bdId: string,
+  /** Exported seam for tests, which pass a rolled-back transaction — same convention as readQueueRows in
+   * src/lib/followUp/queueQueries.ts. The reminder columns travel from SQL aliases through groupListRows to listView,
+   * and the unit tests only pin the two ends: a renamed alias would make the badge vanish with every test still green. */
+  executor: Pick<typeof db, "execute"> = db,
+): Promise<SequenceListRow[]> {
+  return readListRows(sql``, sql``, sql`where s.owner_bd_id = ${bdId}::uuid`, executor);
 }
 
 /** Most Sequences the admin "Todas" read returns (newest first). Members are never cut: the bound is on whole Sequences. */
@@ -61,9 +67,14 @@ export async function listAllSequences(meId?: string, limit = ALL_SEQUENCES_LIMI
   return { rows: rows.filter((r, i) => i < limit || (meId !== undefined && r.owner?.id === meId)), capped: rows.length > limit };
 }
 
-async function readListRows(ownerCols: SQL, ownerJoin: SQL, where: SQL): Promise<SequenceListRow[]> {
+async function readListRows(
+  ownerCols: SQL,
+  ownerJoin: SQL,
+  where: SQL,
+  executor: Pick<typeof db, "execute"> = db,
+): Promise<SequenceListRow[]> {
   const rows = rowsOf<Row>(
-    await db.execute(sql`
+    await executor.execute(sql`
       select s.id::text as id, s.name, s.created_at, s.daily_send_cap, s.schedule, sm.state, (d.id is not null) as has_draft, d.scheduled_for, sm.sent_at, sm.discard_reason,
              -- A pending step 2 reminder: a member in the sent state with no APPROVED reminder, whether or not the draft
              -- was ever written (a missing d2 yields a null approved_at on this left join). This is the ONE place that
@@ -73,7 +84,12 @@ async function readListRows(ownerCols: SQL, ownerJoin: SQL, where: SQL): Promise
              -- looked idle. The rule lives in pendingReminderSql.ts; stats.ts toStatMember states it in TypeScript. (No backticks here: this is a JS template literal.)
              ${pendingReminderSql("sm", "d2")} as reminder_to_review,
              -- The written half of that count, so the tooltip can split it into written and not yet written.
-             (d2.id is not null) as reminder_drafted, ${companyNameColumnsSql}${ownerCols}
+             (d2.id is not null) as reminder_drafted,
+             -- Overdue-ness and whole days overdue per member, from the same fragments the Follow-ups section uses. Days are 0
+             -- unless overdue, so a future due date never reads as a negative wait. listView counts them only among pending ones.
+             coalesce(${overdueReminderSql("sm")}, false) as reminder_overdue,
+             (case when ${overdueReminderSql("sm")} then ${daysOverdueReminderSql("sm")} else 0 end)::int as reminder_overdue_days,
+             ${companyNameColumnsSql}${ownerCols}
       from sequence s
       ${ownerJoin}
       left join sequence_member sm on sm.sequence_id = s.id

@@ -40,8 +40,8 @@ test("a member's draft flag and release instant survive the grouping (the queue 
   const at = new Date("2026-10-02T13:00:00Z");
   const [row] = groupListRows([listRow("a", { state: "approved", has_draft: true, scheduled_for: at }), listRow("a", { state: "discarded", has_draft: false, sent_at: at, discard_reason: "bounce" })]);
   assert.deepEqual(row.members, [
-    { state: "approved", hasDraft: true, scheduledFor: at, sentAt: null, discardReason: null, reminderToReview: false, reminderDrafted: false },
-    { state: "discarded", hasDraft: false, scheduledFor: null, sentAt: at, discardReason: "bounce", reminderToReview: false, reminderDrafted: false },
+    { state: "approved", hasDraft: true, scheduledFor: at, sentAt: null, discardReason: null, reminderToReview: false, reminderDrafted: false, reminderOverdue: false, reminderOverdueDays: 0 },
+    { state: "discarded", hasDraft: false, scheduledFor: null, sentAt: at, discardReason: "bounce", reminderToReview: false, reminderDrafted: false, reminderOverdue: false, reminderOverdueDays: 0 },
   ]);
 });
 

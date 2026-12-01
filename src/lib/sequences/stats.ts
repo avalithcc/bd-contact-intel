@@ -29,6 +29,11 @@ export type StatMember = {
   reminderToReview?: boolean;
   /** A step 2 reminder draft exists (approved or not). Splits the pending count into written and not yet written. */
   reminderDrafted?: boolean;
+  /** The reminder is past its due instant (pendingReminderSql's sibling overdueReminderSql). Only the list read selects it:
+   * the detail member carries no due date, so toStatMember leaves it unset. listView counts it only among pending ones. */
+  reminderOverdue?: boolean;
+  /** Whole days past due; 0 unless overdue. Same producer and caveat as `reminderOverdue`. */
+  reminderOverdueDays?: number;
   /** Why the member was discarded (`bounce`, `opt_out`, ...); null when it was not. */
   discardReason: string | null;
 };

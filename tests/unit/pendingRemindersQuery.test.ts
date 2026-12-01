@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { es } from "@/lib/i18n/dictionaries/es";
-import { pendingReminderSql } from "@/lib/sequences/pendingReminderSql";
+import { daysOverdueReminderSql, overdueReminderSql, pendingReminderSql } from "@/lib/sequences/pendingReminderSql";
 import { alertClosing, alertSentences, buildPendingRemindersQuery, pluralize, rowBadges, rowMeta, summarizePendingReminders, toPendingReminderRows, type PendingReminderRow } from "@/lib/sequences/pendingRemindersQuery";
 
 const dialect = new PgDialect();
@@ -21,6 +21,8 @@ describe("shared pending-reminder SQL", () => {
     const q = dialect.sqlToQuery(buildPendingRemindersQuery("00000000-0000-0000-0000-000000000001"));
     assert.ok(q.sql.includes("(sm.state = 'sent' and d2.approved_at is null)"));
     assert.ok(q.sql.includes("s.owner_bd_id = $1::uuid"));
+    assert.ok(q.sql.includes(dialect.sqlToQuery(overdueReminderSql("sm")).sql), "overdue comes from the shared fragment");
+    assert.ok(q.sql.includes(dialect.sqlToQuery(daysOverdueReminderSql("sm")).sql), "days overdue comes from the shared fragment");
     assert.ok(q.sql.includes("order by oldest_overdue_days desc, pending desc, s.name, s.id"));
     assert.deepEqual(q.params, ["00000000-0000-0000-0000-000000000001"]);
   });

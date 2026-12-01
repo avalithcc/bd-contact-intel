@@ -47,8 +47,13 @@ export function listView(rows: readonly SequenceListRow[]) {
     const remindersToReview = pending.length;
     const remindersWritten = pending.filter((m) => m.reminderDrafted === true).length;
     const remindersNotWritten = remindersToReview - remindersWritten;
+    // Overdue is a dimension of PENDING: an approved reminder is not pending, so it is in neither number. Max over the
+    // pending members, so the oldest wait is the one the badge states (the count alone misled: the smaller Sequence waited longest).
+    const overdue = pending.filter((m) => m.reminderOverdue === true);
+    const remindersOverdue = overdue.length;
+    const remindersOldestOverdueDays = overdue.reduce((max, m) => Math.max(max, m.reminderOverdueDays ?? 0), 0);
     const finished = stats.total > 0 && r.members.every((m) => (CLOSED_STATES as readonly string[]).includes(m.state));
-    return { id: r.id, name: r.name, createdAt: r.createdAt, total: stats.total, counts, finished, remindersToReview, remindersWritten, remindersNotWritten, segments: stats.segments, companies: r.companies, cap: r.dailySendCap, capHigh: r.dailySendCap > DAILY_SEND_CAP_WARN_ABOVE, afterDays: r.schedule.step2.afterDays, nextReleaseAt: stats.nextReleaseAt, owner: r.owner };
+    return { id: r.id, name: r.name, createdAt: r.createdAt, total: stats.total, counts, finished, remindersToReview, remindersWritten, remindersNotWritten, remindersOverdue, remindersOldestOverdueDays, segments: stats.segments, companies: r.companies, cap: r.dailySendCap, capHigh: r.dailySendCap > DAILY_SEND_CAP_WARN_ABOVE, afterDays: r.schedule.step2.afterDays, nextReleaseAt: stats.nextReleaseAt, owner: r.owner };
   });
   const releases = views.flatMap((v) => (v.nextReleaseAt ? [v.nextReleaseAt.getTime()] : []));
   const sum = (pick: (v: (typeof views)[number]) => number) => views.reduce((acc, v) => acc + pick(v), 0);

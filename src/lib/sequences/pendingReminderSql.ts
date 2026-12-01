@@ -11,3 +11,17 @@ import { sql, type SQL } from "drizzle-orm";
 
 export const pendingReminderSql = (memberAlias: string, step2DraftAlias: string): SQL =>
   sql`(${sql.raw(memberAlias)}.state = 'sent' and ${sql.raw(step2DraftAlias)}.approved_at is null)`;
+
+/**
+ * "Overdue": the reminder's due instant is already behind Postgres' own now(). The ONE definition, shared by the list
+ * read (pageQueries.ts) and the Follow-ups section (pendingRemindersQuery.ts) so the two screens cannot disagree. It is
+ * null for a member with no due date, and only meaningful together with pendingReminderSql.
+ */
+export const overdueReminderSql = (memberAlias: string): SQL => sql`(${sql.raw(memberAlias)}.reminder_due_at < now())`;
+
+/**
+ * Whole days past due (floored). Negative for a reminder that is not due yet, so callers take it only where
+ * overdueReminderSql holds.
+ */
+export const daysOverdueReminderSql = (memberAlias: string): SQL =>
+  sql`floor(extract(epoch from (now() - ${sql.raw(memberAlias)}.reminder_due_at)) / 86400)`;

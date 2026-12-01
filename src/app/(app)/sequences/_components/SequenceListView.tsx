@@ -124,7 +124,13 @@ export function SequenceListView({ rows, labels: l, now, admin = null }: { rows:
                     <span className="badge badge-warn no-dot" title={fill(l.listRemindersToReviewTitle, { written: v.remindersWritten, missing: v.remindersNotWritten })}>
                       {one(v.remindersToReview, l.listRemindersToReview, l.listRemindersToReviewOne)}
                     </span>
-                  )}</div><div className="meta">{companiesLine(v.companies, l)}</div></div></td>
+                  )}
+                  {/* Same badge as the Follow-ups reminders section. The count above says how many wait, this says how many
+                      are already late: the smaller Sequence can be the one waiting longest. Hidden at zero. */}
+                  {v.remindersOverdue > 0 && <span className="badge badge-danger no-dot">{one(v.remindersOverdue, l.listRemindersOverdue, l.listRemindersOverdueOne)}</span>}</div>
+                  {/* The oldest wait joins the grey line, as on Follow-ups, not the badge row: it is a figure about the badges
+                      rather than a state of its own, and a third pill would crowd a row that already carries two. */}
+                  <div className="meta">{[companiesLine(v.companies, l), v.remindersOldestOverdueDays > 0 ? fill(l.listRemindersOldest, { days: one(v.remindersOldestOverdueDays, l.listRemindersDays, l.listRemindersDaysOne) }) : ""].filter(Boolean).join(" · ")}</div></div></td>
                 {admin && <td>{v.owner && <><span className="owner-chip"><Avatar id={v.owner.id} initials={initialsFromName(v.owner.name)} variant="bd" size="sm" />{v.owner.name}</span>{own && <> <span className="meta">{l.listOwnerMe}</span></>}</>}</td>}
                 <td className="num"><span className="strong">{v.total}</span> <span className="meta">{v.total === 1 ? l.unitContactOne : l.unitContactMany}</span></td>
                 <td><div className="stack-sm">

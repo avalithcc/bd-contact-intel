@@ -29,6 +29,10 @@ export type ListDbRow = {
   reminder_to_review?: boolean | null;
   /** A step 2 reminder draft exists, approved or not. Optional: only the list query selects it. */
   reminder_drafted?: boolean | null;
+  /** The member's reminder is past its due instant. Optional: only the list query selects it. Meaningful only with reminder_to_review. */
+  reminder_overdue?: boolean | null;
+  /** Whole days past due, 0 unless overdue. The driver may return a number or a string for an int cast. Optional like its siblings. */
+  reminder_overdue_days?: number | string | null;
   company: string | null;
   /** Only the all-owners read selects these. */
   owner_id?: string | null;
@@ -49,7 +53,7 @@ export function groupListRows(rows: readonly ListDbRow[]): SequenceListRow[] {
       bySequence.set(r.id, seq);
     }
     if (r.state === null) continue;
-    (seq.members as SequenceListRow["members"][number][]).push({ state: r.state as MemberState, hasDraft: r.has_draft === true, scheduledFor: r.scheduled_for, sentAt: r.sent_at, discardReason: r.discard_reason, reminderToReview: r.reminder_to_review === true, reminderDrafted: r.reminder_drafted === true });
+    (seq.members as SequenceListRow["members"][number][]).push({ state: r.state as MemberState, hasDraft: r.has_draft === true, scheduledFor: r.scheduled_for, sentAt: r.sent_at, discardReason: r.discard_reason, reminderToReview: r.reminder_to_review === true, reminderDrafted: r.reminder_drafted === true, reminderOverdue: r.reminder_overdue === true, reminderOverdueDays: Number(r.reminder_overdue_days ?? 0) || 0 });
     const company = r.company?.trim();
     if (company && !seq.companies.some((c) => c.toLowerCase() === company.toLowerCase())) seq.companies.push(company);
   }
