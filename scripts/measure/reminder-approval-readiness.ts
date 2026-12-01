@@ -19,8 +19,12 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 
-/** 70513e63 — the sequence draft path started reading the contact's prior mail. */
-const HISTORY_FIX_AT = "2026-12-01T00:00:00Z";
+/**
+ * 70513e63 — the sequence draft path started reading the contact's prior mail. The comparison is done IN SQL, as a
+ * timestamptz: an earlier version compared `generated_at::text` ("2026-12-01 18:00:00+00") against an ISO string with
+ * a "T", and since " " sorts below "T" EVERY draft generated that same day reported as written before the fix. The
+ * verification of a 17-row production rewrite said it had changed nothing.
+ */
 
 async function main() {
   await db.execute(sql`set session characteristics as transaction read only`);
@@ -31,6 +35,7 @@ async function main() {
       company: string | null;
       sequence: string;
       generated_at: string | null;
+      written_blind: boolean | null;
       edited_at: string | null;
       reviewed_at: string | null;
       days_overdue: number | null;
@@ -40,6 +45,7 @@ async function main() {
              p.company,
              s.name as sequence,
              d2.generated_at::text as generated_at,
+             (d2.id is not null and d2.generated_at < timestamptz '2026-12-01 00:00:00+00') as written_blind,
              d2.edited_at::text as edited_at,
              d2.reviewed_at::text as reviewed_at,
              floor(extract(epoch from (now() - sm.reminder_due_at)) / 86400)::int as days_overdue,
@@ -61,11 +67,11 @@ async function main() {
   for (const r of rows) {
     const state = !r.generated_at
       ? "NOTHING TO APPROVE (never written)"
-      : r.generated_at < HISTORY_FIX_AT
+      : r.written_blind === true
         ? "written BLIND (before the history fix)"
         : "written with history";
     if (!r.generated_at) noDraft++;
-    else if (r.generated_at < HISTORY_FIX_AT) staleDraft++;
+    else if (r.written_blind === true) staleDraft++;
     else freshDraft++;
     if (r.reviewed_at) reviewed++;
     console.log(
