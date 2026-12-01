@@ -19,7 +19,8 @@ const ALLOWED_GENERATOR_CALLERS = new Set<string>([join("src", "lib", "sequences
 const INPUT_BUILDER_FILE = join("src", "lib", "sequences", "draftInput.ts");
 
 const CALLS_GENERATOR = /\brunGenerateOutreachMessage\b/;
-const USES_BUILDER = /import\s*\{[^}]*\bbuildSequenceDraftInput\b[^}]*\}\s*from\s*["']@\/lib\/sequences\/draftInput["']/;
+// draftHistory.ts wraps buildSequenceDraftInput (adds the owner's mail history), so importing that wrapper counts.
+const USES_BUILDER = /import\s*\{[^}]*\bbuildSequenceDraftInput(?:WithHistory)?\b[^}]*\}\s*from\s*["'](?:@\/lib\/sequences\/draftInput|\.\/draftHistory)["']/;
 /**
  * `buildOutreachEmailPrompt` is listed on purpose even though nothing defines it any more: it was a second, never-called
  * email-prompt builder (`src/lib/outreach/emailPrompt.ts`, deleted 2026-10-23) that still carried the register and the
@@ -92,4 +93,21 @@ test("fixture proof: an unlisted generator caller and a prompt-builder bypass ar
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+/**
+ * The guard above accepts `draftQueries.ts` importing the WRAPPER instead of the builder, which is only safe while the
+ * wrapper itself goes through the builder. `BYPASSES_BUILDER` catches the loud ways of breaking that chain
+ * (buildPersonMessageInput and friends) but not a hand-rolled input object, so the link is asserted here directly.
+ * Without this, widening the import regex quietly turned a two-link chain into one checked link and one assumed one.
+ */
+test("the history wrapper builds through buildSequenceDraftInput, so the widened import regex stays honest", () => {
+  const wrapper = join("src", "lib", "sequences", "draftHistory.ts");
+  const text = stripComments(readFileSync(wrapper, "utf8"));
+  assert.match(
+    text,
+    /import\s*\{[^}]*\bbuildSequenceDraftInput\b[^}]*\}\s*from\s*["']@\/lib\/sequences\/draftInput["']/,
+    `${wrapper} must import buildSequenceDraftInput from draftInput.ts`,
+  );
+  assert.match(text, /\bbuildSequenceDraftInput\s*\(/, `${wrapper} must actually CALL buildSequenceDraftInput`);
 });

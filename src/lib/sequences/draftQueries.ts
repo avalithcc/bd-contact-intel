@@ -18,7 +18,9 @@ import { parseDbTimestamp } from "@/lib/db/timestamp";
 import { REGENERABLE_STATES } from "./detailFlow";
 import { reminderSubject } from "@/lib/outreach/subjectRules";
 import { blocksEditedOverwrite, composeDraft, footerRemovedOnSave, runDraftBatch, type BatchResult, type EditConfirmations, type SkippedEdit } from "./draftCompose";
-import { buildSequenceDraftInput, draftSignals, resolveDraftCompliance, senderIdentity } from "@/lib/sequences/draftInput";
+import { draftSignals, resolveDraftCompliance, senderIdentity } from "@/lib/sequences/draftInput";
+import { buildSequenceDraftInputWithHistory } from "./draftHistory";
+import { getRecentEmailHistory } from "@/lib/outreach/queries";
 import { signatureWillFollow } from "@/lib/signature/compose";
 import { parseLanguageChoice, resolveDraftLanguage, type DraftLanguageOverrides } from "./languageChoice";
 import { clearDraftHold } from "./draftHold";
@@ -114,6 +116,20 @@ async function loadPromptArgs(bdId: string, r: Row) {
 }
 
 /**
+ * The single place the prompt input is built for a member (generator, preview and subject regenerate all call it).
+ * `bdId` is the Sequence owner: loadFacts joins the Sequence on owner_bd_id, so a non-owner never gets a row here and the
+ * mailbox read below is always the owner's own (R6).
+ */
+async function memberDraftInput(bdId: string, r: Row, audience: ComplianceAudience, overrides: DraftLanguageOverrides, purpose: "first" | "reminder") {
+  const compliance = resolveDraftCompliance(audience, overrides);
+  if (!compliance) return null;
+  return buildSequenceDraftInputWithHistory(
+    [{ ...(await loadPromptArgs(bdId, r)), ...senderIdentity((r.sender_name as string) ?? "", compliance.language) }, audience, purpose, overrides, signatureWillFollow(r.signature_html as string | null)],
+    () => getRecentEmailHistory(bdId, r.person_id as string),
+  );
+}
+
+/**
  * Generates (or regenerates) one member's step 1 draft, or its step 2 reminder when `step` is REMINDER_STEP. Throws on a
  * generator failure so the batch records it. A reminder needs a step 1 draft and a "sent" member and never changes the
  * member's state: same language, footer, fresh unsubscribe token and edit protection as step 1.
@@ -139,7 +155,7 @@ async function draftMember(bdId: string, sequenceId: string, memberId: string, m
     return "skipped";
   }
 
-  const input = audience && compliance && buildSequenceDraftInput({ ...(await loadPromptArgs(bdId, r)), ...senderIdentity((r.sender_name as string) ?? "", compliance.language) }, audience, reminder ? "reminder" : "first", overrides, signatureWillFollow(r.signature_html as string | null));
+  const input = audience && compliance ? await memberDraftInput(bdId, r, audience, overrides, reminder ? "reminder" : "first") : null;
   if (!audience || !compliance || !input) {
     // No audience (no location signal, or an embargoed jurisdiction): hold, do not draft. The reason is a code; the UI words it.
     await db.update(sequenceMember).set({ holdReason: UNMAPPED_MARKET_HOLD, holdAt: new Date() }).where(and(eq(sequenceMember.id, memberId), sql`${sequenceMember.holdReason} is distinct from ${UNMAPPED_MARKET_HOLD}`));
@@ -197,8 +213,7 @@ export async function memberDraftSignals(bdId: string, memberId: string, step: 1
   if (!facts) return null;
   if (!facts.audience) return [];
   const overrides = step === REMINDER_STEP ? pinToStep1(facts.overrides, facts.step1Language) : facts.overrides;
-  const language = resolveDraftCompliance(facts.audience, overrides)!.language;
-  const input = buildSequenceDraftInput({ ...(await loadPromptArgs(bdId, facts.r)), ...senderIdentity((facts.r.sender_name as string) ?? "", language) }, facts.audience, step === REMINDER_STEP ? "reminder" : "first", overrides, signatureWillFollow(facts.r.signature_html as string | null));
+  const input = await memberDraftInput(bdId, facts.r, facts.audience, overrides, step === REMINDER_STEP ? "reminder" : "first");
   return input ? draftSignals(input) : [];
 }
 
@@ -290,16 +305,7 @@ export async function regenerateDraftSubject(
 
   const { r, audience, overrides: languageOverrides } = facts;
   const compliance = audience && resolveDraftCompliance(audience, languageOverrides);
-  const base =
-    audience &&
-    compliance &&
-    buildSequenceDraftInput(
-      { ...(await loadPromptArgs(bdId, r)), ...senderIdentity((r.sender_name as string) ?? "", compliance.language) },
-      audience,
-      "first",
-      languageOverrides,
-      signatureWillFollow(r.signature_html as string | null),
-    );
+  const base = audience && compliance ? await memberDraftInput(bdId, r, audience, languageOverrides, "first") : null;
   if (!base) return { ok: false, error: "not_editable" };
 
   const generate = overrides.generateSubject ?? runGenerateOutreachSubject;

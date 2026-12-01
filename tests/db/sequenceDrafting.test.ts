@@ -20,7 +20,14 @@ let sequenceId: string;
 const personIds: string[] = [];
 const companyKeys: string[] = [];
 
-type Input = { language: string; channel: string; purpose?: string; contact: { firstName: string | null } };
+type Input = {
+  language: string;
+  channel: string;
+  purpose?: string;
+  contact: { firstName: string | null };
+  /** The owner's own prior mail with this contact, laid over the DB-free builder by draftHistory.ts. */
+  history?: { direction: string; content: string }[];
+};
 const calls: Input[] = [];
 const generator =
   (failFor: string[] = []) =>
@@ -454,4 +461,83 @@ test("a failed generation throws, leaves no reminder and issues no token, so the
   await assert.rejects(generateReminderDraft(bdId, sequenceId, m, deps(["remfail"])), /generation failed/);
   assert.equal(await stepDraft(m, 2), undefined);
   assert.equal(await tokenCount(m), before);
+});
+
+/**
+ * THE REMINDER MUST SEE THE EMAIL IT IS REMINDING ABOUT.
+ *
+ * Reported by the owner 2026-12-01: regenerating a step 2 reminder produced a message with no knowledge of the step 1
+ * mail. `buildSequenceDraftInput` is DB-free on purpose (R6) and always returns `history: []`; the sequence path never
+ * laid the owner's mail over it, while the contact-record path always did. The prompt meanwhile TELLS the model the
+ * first email "is directly above it" and forbids re-explaining, so the model was told to reference something it could
+ * not see.
+ *
+ * The unit tests pin the wrapper in isolation. Only a DB test can pin that the REAL call site passes the right bd and
+ * person, in the right argument order, with the spread the right way round — all of which are silent when wrong.
+ */
+test("a step 2 reminder is generated with the owner's own step 1 email in its history", async () => {
+  const { db } = await import("@/db");
+  const { emailMessage } = await import("@/db/schema");
+  const { generateReminderDraft } = await import("@/lib/sequences/draftQueries");
+  const m = await mkSentMember("histown");
+  const personId = personIds[personIds.length - 1]!;
+  await db.insert(emailMessage).values({
+    bdId,
+    personId,
+    gmailMessageId: key("gm-own"),
+    gmailThreadId: key("th-own"),
+    direction: "outbound",
+    fromAddress: `${key("owner")}@example.test`,
+    matchedEmail: `${key("histown")}@example.test`,
+    matchConfidence: "exact",
+    subject: key("step-one-subject"),
+    bodyText: "Hola, te escribo por los equipos de ingenieria.",
+    sentAt: new Date(Date.now() - 7 * 24 * 3600 * 1000),
+    isAutomatic: false,
+  });
+  calls.length = 0;
+  await generateReminderDraft(bdId, sequenceId, m, deps());
+  const input = calls.at(-1);
+  assert.ok(input, "the generator should have been called");
+  assert.equal(input.purpose, "reminder");
+  assert.ok(input.history && input.history.length > 0, "the reminder must not be generated blind");
+  assert.ok(
+    input.history.some((h) => h.content.includes(key("step-one-subject"))),
+    "the step 1 subject must reach the prompt the model is shown",
+  );
+});
+
+/**
+ * R6, end to end: non-admins never see another BD's conversation content. The ownership gate is a join in
+ * `loadFacts` plus a `bd_id` filter inside `getRecentEmailHistory` — two layers, neither of which had an automated
+ * check until here. A reversed argument or a widened filter would leak another BD's mail INTO A PROMPT, where it
+ * would then be paraphrased into an email and sent.
+ */
+test("another BD's mail with the same contact never reaches the prompt", async () => {
+  const { db } = await import("@/db");
+  const { emailMessage } = await import("@/db/schema");
+  const { generateReminderDraft } = await import("@/lib/sequences/draftQueries");
+  const m = await mkSentMember("histother");
+  const personId = personIds[personIds.length - 1]!;
+  await db.insert(emailMessage).values({
+    bdId: otherBdId,
+    personId,
+    gmailMessageId: key("gm-foreign"),
+    gmailThreadId: key("th-foreign"),
+    direction: "outbound",
+    fromAddress: `${key("other")}@example.test`,
+    matchedEmail: `${key("histother")}@example.test`,
+    matchConfidence: "exact",
+    subject: key("foreign-subject"),
+    bodyText: "Another BD's private conversation with the same contact.",
+    sentAt: new Date(Date.now() - 3 * 24 * 3600 * 1000),
+    isAutomatic: false,
+  });
+  calls.length = 0;
+  await generateReminderDraft(bdId, sequenceId, m, deps());
+  const input = calls.at(-1);
+  assert.ok(input);
+  const joined = (input.history ?? []).map((h) => h.content).join("\n");
+  assert.equal(joined.includes(key("foreign-subject")), false, "another BD's mail must never enter the prompt");
+  assert.equal(input.history?.length ?? 0, 0, "this contact has no mail from the sequence owner, so history is empty");
 });
