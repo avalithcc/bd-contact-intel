@@ -14,6 +14,12 @@
  * never quoted, so the question is specifically about the INBOUND replies the
  * contact-record generator reads.
  *
+ * Bodies are normalised here for the same reason production does it: quotedTailStart returns an index into the
+ * NORMALIZED text, so slicing the raw CRLF body with it is short one character per line break above the marker.
+ *
+ * The markers are NOT re-stated here: it imports quotedTailStart, the same function production strips with, so the
+ * measurement cannot drift from the behaviour it is measuring.
+ *
  * GUARD SCOPE (README rule 1): the guard covers the one connection it is set
  * on, not the pool; every read here is sequential and issues no write.
  *
@@ -21,27 +27,9 @@
  */
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { normalizeNewlines, quotedTailStart, stripQuotedReply } from "@/lib/outreach/quotedReply";
 
 const BUDGET = 600;
-
-/** Where the quoted block starts, or -1. Deliberately conservative: only unambiguous markers. */
-function quoteStart(body: string): number {
-  const patterns = [
-    /^\s*>/m,
-    /\n\s*El .{3,60} escribi[óo]:/,
-    /\n\s*On .{3,80} wrote:/,
-    /\n-{2,}\s*Mensaje original\s*-{2,}/i,
-    /\n-{2,}\s*Original Message\s*-{2,}/i,
-    /\n\s*De:\s.+\nEnviado:/,
-    /\n\s*From:\s.+\nSent:/,
-  ];
-  let best = -1;
-  for (const p of patterns) {
-    const m = body.match(p);
-    if (m?.index !== undefined && (best === -1 || m.index < best)) best = m.index;
-  }
-  return best;
-}
 
 async function main() {
   await db.execute(sql`set session characteristics as transaction read only`);
@@ -60,8 +48,8 @@ async function main() {
   let starvedNow = 0;
   let savedBy = 0;
   for (const r of rows) {
-    const body = (r.body_text ?? "").trim();
-    const at = quoteStart(body);
+    const body = normalizeNewlines(r.body_text ?? "").trim();
+    const at = quotedTailStart(body);
     if (at < 0) continue;
     quoted++;
     const real = body.slice(0, at).trim();
@@ -80,6 +68,26 @@ async function main() {
       ? `\n  Nothing is being starved today: stripping quotes would change no prompt. Leave it.`
       : `\n  ${starvedNow} messages spend part of their window on text we already sent.`,
   );
+
+  // The numbers above cannot show whether the CUT lands in the right place. These do: real bodies, before and after,
+  // so a marker that eats a sentence is visible rather than averaged away. Printed locally only.
+  console.log(`\n=== what the cut actually does, on real messages ===`);
+  let shown = 0;
+  let refused = 0;
+  for (const r of rows) {
+    const body = normalizeNewlines(r.body_text ?? "").trim();
+    const stripped = stripQuotedReply(body);
+    if (stripped === body) {
+      if (quotedTailStart(body) >= 0) refused++;
+      continue;
+    }
+    if (shown++ >= 8) continue;
+    const one = (t: string) => t.replace(/\s+/g, " ").trim();
+    console.log(`\n  --- ${body.length} chars -> ${stripped.length} ---`);
+    console.log(`  KEPT   : ${one(stripped).slice(0, 220)}`);
+    console.log(`  DROPPED: ${one(body.slice(stripped.length)).slice(0, 160)}…`);
+  }
+  console.log(`\n  refused to cut although a marker was present (bottom-posted or nothing above): ${refused}`);
 
   process.exit(0);
 }

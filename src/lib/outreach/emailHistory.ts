@@ -1,4 +1,5 @@
 import type { OutreachHistoryMessage } from "./messagePrompt";
+import { stripQuotedReply } from "./quotedReply";
 
 /** The `email_message` columns the history needs; the reader selects exactly these. */
 export interface EmailHistoryRow {
@@ -29,7 +30,11 @@ export function emailRowsToHistory(rows: readonly EmailHistoryRow[]): OutreachHi
   const history: OutreachHistoryMessage[] = [];
   for (const r of [...rows].reverse()) {
     const subject = r.subject?.trim() ?? "";
-    const body = r.bodyText?.trim() ?? "";
+    // The quoted tail is OUR OWN text coming back to us. The prompt keeps only the first 600 characters of each
+    // message, so leaving it in spends that window re-reading the pitch we already sent instead of reaching what the
+    // contact actually wrote. stripQuotedReply refuses to cut whenever it cannot tell, so a body it does not
+    // recognise is passed through exactly as before.
+    const body = stripQuotedReply(r.bodyText?.trim() ?? "").trim();
     if (!subject && !body) continue;
     history.push({
       sentAt: r.sentAt,

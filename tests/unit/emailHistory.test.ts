@@ -72,3 +72,49 @@ test("the fetched history overrides the builder's empty one, not the other way r
   assert.equal(input.channel, "email");
   assert.deepEqual(built.history, [], "the builder's own object is not mutated");
 });
+
+/**
+ * The quoted tail is OUR OWN pitch coming back inside the contact's reply. Left in, the model reads it as part of what
+ * the contact said. These pin the WIRING — quotedReply.ts owns the rule and is tested on its own; what can break here
+ * is the call going missing, or the row array being mutated on the way through.
+ */
+test("a quoted tail is cut out of the history content, CRLF included", () => {
+  const rows: EmailHistoryRow[] = [
+    {
+      direction: "inbound",
+      subject: "Re: equipos",
+      bodyText: "Gracias, ahora no es buen momento.\r\n\r\nEl mar, 3 feb 2026, C <c@x.test> escribió:\r\n> Hola, te escribo porque\r\n> armamos equipos senior.",
+      bodyTruncated: false,
+      sentAt: new Date("2026-02-03T10:00:00Z"),
+    },
+  ];
+  const [msg] = emailRowsToHistory(rows);
+  assert.ok(msg);
+  assert.equal(msg.content.includes("armamos equipos senior"), false, "our own pitch must not come back as theirs");
+  assert.match(msg.content, /Gracias, ahora no es buen momento\./);
+});
+
+test("an interleaved reply survives whole: the strip refuses rather than eat the answers", () => {
+  const rows: EmailHistoryRow[] = [
+    {
+      direction: "inbound",
+      subject: null,
+      bodyText: "Hola,\n\n> cuantos devs?\n3 seniors.\n> desde cuando?\nDesde marzo.",
+      bodyTruncated: false,
+      sentAt: new Date("2026-02-03T10:00:00Z"),
+    },
+  ];
+  const [msg] = emailRowsToHistory(rows);
+  assert.ok(msg);
+  assert.match(msg.content, /3 seniors\./);
+  assert.match(msg.content, /Desde marzo\./);
+});
+
+test("stripping never mutates the caller's rows", () => {
+  const body = "Gracias.\r\n\r\nEl mar, 3 feb 2026, C <c@x.test> escribió:\r\n> viejo\r\n> texto";
+  const rows: EmailHistoryRow[] = [
+    { direction: "inbound", subject: "s", bodyText: body, bodyTruncated: false, sentAt: new Date("2026-02-03T10:00:00Z") },
+  ];
+  emailRowsToHistory(rows);
+  assert.equal(rows[0]!.bodyText, body);
+});
