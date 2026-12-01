@@ -9,6 +9,7 @@ import { fillTemplate } from "@/lib/i18n/template";
 import { argentinaCalendarDate } from "@/lib/tasks/argentinaDate";
 import { InfoIcon } from "@/components/icons";
 import { statusBadgeClass } from "@/lib/contacts/statusBadge";
+import { emailActionHref, emailActionKind } from "@/lib/followUp/emailAction";
 import { roleGroupLabel } from "@/lib/followUp/roleGroupLabel";
 import { Avatar } from "@/components/Avatar";
 import { initialsFromName } from "@/components/initials";
@@ -109,6 +110,7 @@ export default async function FollowUpsPage() {
     // One value for all three render sites below, so the badge and the drop
     // dialog cannot disagree.
     const shownStatus = item.repliedToUs ? "replied" : "contacted";
+    const emailKind = emailActionKind(item);
     return (
       <div className="card" key={item.id}>
         <div className="card-body row" style={{ gap: "var(--space-lg)" }}>
@@ -164,17 +166,23 @@ export default async function FollowUpsPage() {
                 <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
               </svg>
             </Link>
-            <Link
-              className="btn btn-ghost btn-sm btn-icon"
-              href={`/contacts/${item.personId}?openAction=email`}
-              aria-label={qa.quickActionEmail}
-              title={qa.quickActionEmail}
-            >
-              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="2" y="4" width="20" height="16" rx="2" />
-                <path d="m22 7-10 6L2 7" />
-              </svg>
-            </Link>
+            {emailKind === "compose" ? (
+              <Link
+                className="btn btn-ghost btn-sm btn-icon"
+                href={emailActionHref(item.personId, emailKind)}
+                aria-label={qa.quickActionEmail}
+                title={qa.quickActionEmail}
+              >
+                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="16" rx="2" />
+                  <path d="m22 7-10 6L2 7" />
+                </svg>
+              </Link>
+            ) : (
+              <Link className="btn btn-primary btn-sm" href={emailActionHref(item.personId, emailKind)}>
+                {emailKind === "reply" ? l.replyAction : l.insistAction}
+              </Link>
+            )}
             <Link
               className="btn btn-ghost btn-sm btn-icon"
               href={`/contacts/${item.personId}?openAction=task`}

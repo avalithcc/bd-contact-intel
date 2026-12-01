@@ -2376,6 +2376,8 @@ export const en = {
     overdueBadge: "Overdue",
     emailedByMeBadge: "You emailed",
     emailedByMeTitle: "You sent this contact a personal email from your own mailbox. Not a sequence send.",
+    insistAction: "Follow up",
+    replyAction: "Reply",
     queuedSince: "in the queue since {date}",
     overdueAgo: "overdue by {n} d",
     dueTomorrow: "Due tomorrow",

@@ -19,6 +19,7 @@ import { EMPTY_INLINE_CONVERSATIONS } from "@/lib/activity/inlineConversationGro
 import { resolveTimelinePillKey } from "@/lib/activity/timelinePills";
 import { getTasksForPerson } from "@/lib/tasks/queries";
 import { getCurrentBd } from "@/lib/queries";
+import { resolveThreadReply } from "@/lib/followUp/emailAction";
 import { isGmailConnected, listScheduledForPerson } from "@/lib/scheduledEmail/queries";
 import { resolveRecipientZone } from "@/lib/sendSchedule/zones";
 import { upcomingSequenceSteps } from "@/lib/sequences/timelineSteps";
@@ -96,7 +97,7 @@ export const maxDuration = 60;
 
 interface ContactRecordPageProps {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ activityType?: string; openAction?: string; from?: string }>;
+  searchParams: Promise<{ activityType?: string; openAction?: string; thread?: string; from?: string }>;
 }
 
 // Board drag/keyboard-menu targets (task 10.5, 14.1) plus the follow-up
@@ -120,7 +121,7 @@ function isOpenActionParam(value: string | undefined): value is OpenActionParam 
  */
 export default async function ContactRecordPage({ params, searchParams }: ContactRecordPageProps) {
   const { id } = await params;
-  const { activityType: rawActivityType, openAction: rawOpenAction, from } = await searchParams;
+  const { activityType: rawActivityType, openAction: rawOpenAction, thread: rawThread, from } = await searchParams;
   const fromLinkedin = isFromLinkedin(from);
   const openAction = isOpenActionParam(rawOpenAction) ? rawOpenAction : null;
   const result = await getContactRecord(id);
@@ -155,6 +156,9 @@ export default async function ContactRecordPage({ params, searchParams }: Contac
     getScheduledMeetingsForPerson(record.person.id, me),
   ]);
   const nowForScheduled = new Date();
+  // Seguimientos "Insistir"/"Responder": the latest own synced thread, read from the entries already loaded.
+  // No thread in them (never synced, or out of the window) -> the normal composer opens instead.
+  const threadReply = resolveThreadReply({ requested: rawThread, entries: timeline.entries, meId: me.id });
   const meetingWhenLabels = {
     today: dict.meetings.whenToday,
     yesterday: dict.meetings.whenYesterday,
@@ -516,7 +520,7 @@ export default async function ContactRecordPage({ params, searchParams }: Contac
           lusha={lusha}
           messageLabels={messageLabels}
           locale={locale}
-          initialAction={openAction}
+          initialAction={openAction ?? threadReply.fallbackAction}
           upcomingMeeting={recordMeetings[0] ?? null}
         />
 
@@ -576,6 +580,7 @@ export default async function ContactRecordPage({ params, searchParams }: Contac
                     connections={record.connections}
                     linkedinSummaryByBdId={linkedinSummaryByBdId}
                     inlineConversations={inlineConversations}
+                    openThreadId={threadReply.openThreadId}
                     mergeInfo={
                       record.merge.unifiedFromCount > 1
                         ? {

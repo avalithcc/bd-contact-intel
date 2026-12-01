@@ -193,6 +193,8 @@ export interface TimelineProps {
   // click, no audit row). Empty for every non-admin — the server never sends
   // a body to someone who may not read it (adminInlineConversations.ts).
   inlineConversations: AdminInlineConversations;
+  /** Seguimientos "Insistir"/"Responder" (`?thread=latest`): the thread to open and answer on arrival. */
+  openThreadId?: string | null;
   // "Unificado a partir de N registros" system card (mockup-port r08;
   // contact-record.html:135-138). `null`/`unifiedFromCount <= 1` when this
   // person was never the survivor of a migration/merge. `bodyText` is
@@ -430,6 +432,7 @@ export function Timeline({
   connections,
   linkedinSummaryByBdId,
   inlineConversations,
+  openThreadId,
   mergeInfo,
   statusMovedByActivityId,
 }: TimelineProps) {
@@ -487,6 +490,16 @@ export function Timeline({
     showToast(message, "error");
   }
 
+  // One-shot arrival from Seguimientos: expand that thread and, once its reply
+  // view loads and says it can be answered, open the reply dialog on it.
+  const arrivalThreadRef = useRef<string | null>(openThreadId ?? null);
+  useEffect(() => {
+    const threadId = arrivalThreadRef.current;
+    if (threadId) toggleThread(threadId);
+    // Mount only: toggleThread closes over state that is empty on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function toggleThread(threadId: string) {
     if (expandedThreadId === threadId) {
       setExpandedThreadId(null);
@@ -505,6 +518,10 @@ export function Timeline({
         const byGmailMessageId = Object.fromEntries(result.messages.map((m) => [m.gmailMessageId, m]));
         setThreadBodies((prev) => ({ ...prev, [threadId]: byGmailMessageId }));
         setThreadReplies((prev) => ({ ...prev, [threadId]: result.reply }));
+        if (arrivalThreadRef.current === threadId) {
+          arrivalThreadRef.current = null;
+          if (result.reply.ok) setReplyingThreadId(threadId);
+        }
       })
       .catch(() => {
         setLoadingThreadId(null);

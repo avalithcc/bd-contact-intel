@@ -2365,6 +2365,8 @@ export const es: typeof en = {
     overdueBadge: "Vencido",
     emailedByMeBadge: "Le escribiste",
     emailedByMeTitle: "Le escribiste vos, desde tu propio correo, de forma personal. No es un envío de secuencia.",
+    insistAction: "Insistir",
+    replyAction: "Responder",
     queuedSince: "en la cola desde {date}",
     overdueAgo: "vencido hace {n} d",
     dueTomorrow: "Vence mañana",
