@@ -1194,6 +1194,8 @@ export const es: typeof en = {
     timelineReplyAction: "Responder",
     replySubjectFixedHelp:
       "El asunto lo fija el hilo: Gmail también agrupa por asunto, así que cambiarlo abriría una conversación nueva.",
+    undoGeneratedBody: "Deshacer",
+    undoGeneratedBodyTitle: "Vuelve al texto que habías escrito antes de generar.",
     timelineReplyUnavailable: "Este hilo se sincronizó antes de que Responder estuviera disponible, por eso no se puede contestar desde acá con el hilo intacto. Respondelo desde Gmail.",
     toastReplySent: "Respuesta enviada.",
     errorReplyUnavailable: "No se pudo responder este hilo. Respondelo desde Gmail.",

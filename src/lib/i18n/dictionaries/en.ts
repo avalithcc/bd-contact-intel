@@ -1238,6 +1238,8 @@ export const en = {
     timelineReplyAction: "Reply",
     replySubjectFixedHelp:
       "The subject comes from the thread: Gmail groups by subject too, so changing it would start a new conversation.",
+    undoGeneratedBody: "Undo",
+    undoGeneratedBodyTitle: "Restore the text you had written before generating.",
     timelineReplyUnavailable: "This thread was synced before Reply was available, so it cannot be answered from here with the thread intact. Reply from Gmail.",
     toastReplySent: "Reply sent.",
     errorReplyUnavailable: "This thread cannot be replied to from here. Reply from Gmail.",

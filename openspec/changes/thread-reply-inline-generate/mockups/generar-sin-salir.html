@@ -73,10 +73,11 @@
       <p class="meta">Fijo: Gmail agrupa por asunto además de por headers, y el servidor lo re-deriva. Por eso el generador ya no muestra uno propio.</p></div>
     <div class="row wrap" style="gap:.5rem; align-items:flex-end">
       <div><span class="label">Idioma</span><select class="input" style="width:140px"><option>Español</option><option>Inglés</option></select></div>
-      <button class="btn btn-secondary btn-sm" type="button">Generar</button>
-      <button class="btn btn-ghost btn-sm" type="button">Regenerar</button>
+      <button class="btn btn-secondary btn-sm" type="button">Regenerar</button>
+      <button class="btn btn-ghost btn-sm" type="button">Deshacer</button>
       <span class="meta">Toma en cuenta 1 mensaje anterior</span>
     </div>
+    <p class="meta" style="margin:0">Es <strong>un</strong> botón, no dos: dice «Generar» hasta que hay un borrador y después «Regenerar». Arriba se dibujó en su segundo estado.</p>
     <div><span class="label">Mensaje</span>
       <textarea class="input" rows="6">Hola María Belén, te escribí hace un par de semanas por los equipos de ingeniería en Flybondi y quizá se te pasó entre otras cosas. Sigo con la misma idea: en Avalith armamos equipos senior en la región y puedo mostrarte casos parecidos al tuyo. ¿Te sirve que te mande dos ejemplos concretos por acá?</textarea></div>
     <div class="row" style="justify-content:flex-end; gap:.5rem">
@@ -93,6 +94,7 @@
   <li><strong>Se mantiene el cartel de cuántos mensajes anteriores tomó en cuenta</strong>, que desde el 2026-12-01 dice la verdad.</li>
   <li><strong>Se va el selector de canal.</strong> Un hilo de correo es correo; ofrecer LinkedIn ahí no tiene sentido.</li>
   <li><strong>Se va el asunto generado.</strong> No es el que sale.</li>
+  <li><strong>Se suma «Deshacer»</strong> (2026-12-01). Generar escribe directo en el cuerpo, así que si escribiste algo a mano y apretás Generar, se pisa. El botón aparece <em>solo</em> cuando lo que se pisó lo habías escrito vos: si el cuerpo estaba vacío, o tenía un borrador del propio generador sin tocar, no hay nada que recuperar y el botón no está. Escribir después de generar lo hace desaparecer — a esa altura restaurar lo viejo destruiría lo nuevo. No se usó una confirmación antes de pisar: habría devuelto un modal justo al camino del que lo sacamos.</li>
   <li><strong>Se va «Usar en correo».</strong> Sin segundo modal, no hay a dónde volver.</li>
 </ul>
 

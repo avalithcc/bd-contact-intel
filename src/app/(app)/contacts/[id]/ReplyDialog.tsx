@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useId, useState } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Dialog } from "@/components/Dialog";
 import { AttachmentsField } from "@/components/email/AttachmentsField";
@@ -11,6 +11,7 @@ import type { ContactRecordLabels } from "@/lib/contacts/labels";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
 import type { GenerateOutreachMessageResult } from "@/app/(app)/outreach/actions";
 import { emailDraftBody } from "@/lib/outreach/emailDraftFormat";
+import { nextUndoable } from "@/lib/outreach/generatedDraftUndo";
 import { DEFAULT_MESSAGE_LANGUAGE, type MessageLanguage } from "@/lib/outreach/messageLanguage";
 import { GenerateIcon } from "@/components/icons";
 
@@ -77,13 +78,41 @@ export function ReplyDialog({
   );
   const [language, setLanguage] = useState<MessageLanguage>(DEFAULT_MESSAGE_LANGUAGE);
 
+  // What the panel itself last wrote, and what it overwrote. Refs, not state:
+  // the effect below must read the CURRENT body without taking `body` as a
+  // dependency, which would re-run it on every keystroke and re-seed the
+  // textarea while the BD types.
+  const bodyRef = useRef("");
+  const lastSeededRef = useRef<string | null>(null);
+  const [undoable, setUndoable] = useState<string | null>(null);
+
+  const editBody = (value: string) => {
+    bodyRef.current = value;
+    setBody(value);
+    // Typing past a generation is the BD moving on deliberately; restoring the
+    // older text after that would destroy the newer text instead of saving it.
+    setUndoable(null);
+  };
+
   // Write a fresh successful generation straight into the body the BD is
   // already looking at — this is what replaced "Usar en correo". Keyed on the
   // result object, which only changes when the action returns, so edits made
   // in between survive every other re-render.
   useEffect(() => {
-    if (genState?.ok) setBody(emailDraftBody(genState));
+    if (!genState?.ok) return;
+    const next = emailDraftBody(genState);
+    setUndoable((previous) => nextUndoable(previous, bodyRef.current, lastSeededRef.current));
+    lastSeededRef.current = next;
+    bodyRef.current = next;
+    setBody(next);
   }, [genState]);
+
+  const undo = () => {
+    if (undoable === null) return;
+    bodyRef.current = undoable;
+    setBody(undoable);
+    setUndoable(null);
+  };
 
   // Closed without sending: whatever was uploaded for this reply is deleted from Storage.
   const cancel = () => {
@@ -174,6 +203,19 @@ export function ReplyDialog({
             <GenerateIcon className="icon" />
             {genState?.ok ? g.regenerateMessage : g.generateMessageGenerateAction}
           </BusyButton>
+          {/* Only after a generation replaced text the BD wrote — see generatedDraftUndo.ts. The alternative was a
+              confirmation before overwriting, which would put back a modal on the very path this panel removed one from. */}
+          {undoable !== null && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={undo}
+              disabled={disabled}
+              title={l.undoGeneratedBodyTitle}
+            >
+              {l.undoGeneratedBody}
+            </button>
+          )}
           {genState?.ok && genState.historyCount > 0 && (
             <p className="soft generate-message-history-hint">
               {(genState.historyCount === 1 ? g.generateMessageHistoryHintOne : g.generateMessageHistoryHintMany).replace(
@@ -195,7 +237,7 @@ export function ReplyDialog({
           id={`${ids}-body`}
           className="textarea"
           value={body}
-          onChange={(e) => setBody(e.target.value)}
+          onChange={(e) => editBody(e.target.value)}
           disabled={disabled}
         />
       </div>
