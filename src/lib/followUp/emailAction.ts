@@ -6,8 +6,18 @@
  */
 export type EmailActionKind = "compose" | "insist" | "reply";
 
-export function emailActionKind(row: { emailedByMe: boolean; repliedToUs: boolean }): EmailActionKind {
-  if (!row.emailedByMe) return "compose";
+/**
+ * `hasOwnThread`, NOT `emailedByMe`. The two differ on one row kind — a
+ * sequence send — and for THIS decision the sequence send belongs on the
+ * "there is a thread" side: it left through the BD's own mailbox and carries a
+ * real `gmailThreadId`, so "Insistir" lands in the conversation that is
+ * already open. `emailedByMe` means "you wrote this personally", which is the
+ * right question for the "Le escribiste" badge and the wrong one here: it was
+ * offering a cold "Correo", on a brand-new thread with a duplicate subject, to
+ * contacts the BD had demonstrably already mailed.
+ */
+export function emailActionKind(row: { hasOwnThread: boolean; repliedToUs: boolean }): EmailActionKind {
+  if (!row.hasOwnThread) return "compose";
   return row.repliedToUs ? "reply" : "insist";
 }
 

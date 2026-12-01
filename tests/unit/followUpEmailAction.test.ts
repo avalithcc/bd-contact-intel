@@ -19,17 +19,31 @@ const entry = (over: Partial<ThreadCandidateEntry> & { id: string }): ThreadCand
 });
 
 describe("emailActionKind", () => {
-  it("never emailed -> compose", () => {
-    assert.equal(emailActionKind({ emailedByMe: false, repliedToUs: false }), "compose");
+  it("no thread of mine -> compose", () => {
+    assert.equal(emailActionKind({ hasOwnThread: false, repliedToUs: false }), "compose");
   });
-  it("a reply without a personal email of mine stays compose", () => {
-    assert.equal(emailActionKind({ emailedByMe: false, repliedToUs: true }), "compose");
+  it("a reply with no thread of mine stays compose", () => {
+    assert.equal(emailActionKind({ hasOwnThread: false, repliedToUs: true }), "compose");
   });
-  it("emailed, no reply -> insist", () => {
-    assert.equal(emailActionKind({ emailedByMe: true, repliedToUs: false }), "insist");
+  it("a thread of mine, no reply -> insist", () => {
+    assert.equal(emailActionKind({ hasOwnThread: true, repliedToUs: false }), "insist");
   });
-  it("emailed and they replied -> reply", () => {
-    assert.equal(emailActionKind({ emailedByMe: true, repliedToUs: true }), "reply");
+  it("a thread of mine and they replied -> reply", () => {
+    assert.equal(emailActionKind({ hasOwnThread: true, repliedToUs: true }), "reply");
+  });
+  it("reads the thread flag, never a 'you wrote it personally' flag", () => {
+    // Regression guard (Federico Carossino, 2026-12-01). His only mail was a
+    // SEQUENCE send, so `emailedByMe` is false while the Gmail thread is open
+    // and repliable. Written against `emailedByMe` the decision offered a cold
+    // "Correo" on a conversation already underway. If someone re-points this
+    // function at a personal-mail flag, the extra property is ignored and this
+    // row still has to come back "insist".
+    assert.equal(
+      emailActionKind({ hasOwnThread: true, repliedToUs: false, emailedByMe: false } as Parameters<
+        typeof emailActionKind
+      >[0]),
+      "insist",
+    );
   });
 });
 

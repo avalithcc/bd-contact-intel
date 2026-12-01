@@ -42,6 +42,16 @@ export interface FollowUpQueueRow {
   /** True when the queue's own BD has a personal (non-sequence) email_sent to this contact. */
   emailedByMe: boolean;
   /**
+   * True when the queue's own BD has a Gmail THREAD with this contact — the
+   * only question the email button needs, and deliberately NOT `emailedByMe`.
+   * A sequence send goes out through the BD's own mailbox and carries a real
+   * `gmailThreadId`, so it is perfectly repliable; `emailedByMe` excludes it
+   * because that flag answers "did you write this yourself" for the
+   * "Le escribiste" badge. Reusing it made the button offer a cold "Correo"
+   * on a thread that was already open (Federico Carossino, 2026-12-01).
+   */
+  hasOwnThread: boolean;
+  /**
    * True when a DATED reply was recorded through a channel this CRM tracks.
    * `dueStatus === "replied"` on its own does not mean that — see
    * `repliedToUsExists`: it can come from an imported LinkedIn conversation
@@ -123,6 +133,43 @@ function emailedByMeExists() {
 }
 
 /**
+ * Correlated EXISTS ("I have a Gmail thread with this contact"), same style as
+ * `emailedByMeExists` — one select, never a per-row query (rule 7).
+ *
+ * WHY THIS IS NOT `emailedByMeExists`. The two differ on exactly one row kind:
+ * a sequence send. `emailedByMeExists` rejects it (`sequenceId is null`),
+ * because it answers "did YOU write this, personally" for the "Le escribiste"
+ * badge. This one accepts it, because a sequence send leaves through the BD's
+ * OWN mailbox (buildReleaseMessage takes an `accountEmail` and its step 2
+ * already replies in-thread) and stores a real `gmailThreadId` — so the thread
+ * is open and repliable. Measured in production 2026-12-01: swapping the
+ * button to this flag gives "Insistir" to 2 people who were being offered a
+ * cold "Correo", and takes it from nobody — the "personal mail but no thread"
+ * bucket, which today shows an Insistir that silently falls back to a plain
+ * compose, is empty.
+ *
+ * Requiring `actor_bd_id = follow_up_queue_item.bd_id` is what makes the
+ * thread repliable AT ALL and not just present: Gmail replies are sent from
+ * the signed-in BD's mailbox, and `latestOwnThreadId` on the record page
+ * applies the same `actorBdId === meId` test.
+ */
+function ownThreadExists() {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(activity)
+      .where(
+        and(
+          eq(activity.personId, followUpQueueItem.personId),
+          eq(activity.type, "email_sent"),
+          eq(activity.actorBdId, followUpQueueItem.bdId),
+          sql`${activity.metadata} ->> 'gmailThreadId' is not null`,
+        ),
+      ),
+  );
+}
+
+/**
  * Correlated EXISTS ("there is a DATED reply we recorded"), same style as
  * `emailedByMeExists` — one select, never a per-row query (rule 7).
  *
@@ -190,6 +237,7 @@ export async function readQueueRows(
       companyName: company.displayName,
       workedToday: workedTodayExists(now),
       emailedByMe: emailedByMeExists(),
+      hasOwnThread: ownThreadExists(),
       repliedToUs: repliedToUsExists(),
     })
     .from(followUpQueueItem)
@@ -222,6 +270,7 @@ export async function readQueueRows(
     dueStatus: r.dueStatus as FollowUpQueueRow["dueStatus"],
     workedToday: Boolean(r.workedToday),
     emailedByMe: Boolean(r.emailedByMe),
+    hasOwnThread: Boolean(r.hasOwnThread),
     repliedToUs: Boolean(r.repliedToUs),
   }));
 }
