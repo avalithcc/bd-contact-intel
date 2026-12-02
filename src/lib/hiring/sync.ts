@@ -110,6 +110,7 @@ export async function syncCompany(company: TargetCompany): Promise<SyncResult> {
         url: p.url,
         department: p.department ?? null,
         postedAt: p.postedAt ?? null,
+        description: p.description ?? null,
         isIt: isItPosting(p.title),
         market: classifyMarket(p.location),
         isMiami: isMiamiArea(p.location),
@@ -128,6 +129,10 @@ export async function syncCompany(company: TargetCompany): Promise<SyncResult> {
             url: sql`excluded.url`,
             department: sql`excluded.department`,
             postedAt: sql`excluded.posted_at`,
+            // Not plain excluded.*: a transient response that omits the
+            // description would otherwise wipe one we already had, and that
+            // loss would be silent and undetectable later.
+            description: sql`coalesce(excluded.description, job_posting.description)`,
             isIt: sql`excluded.is_it`,
             market: sql`excluded.market`,
             isMiami: sql`excluded.is_miami`,

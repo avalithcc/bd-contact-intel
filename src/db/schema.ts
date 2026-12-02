@@ -340,6 +340,10 @@ export const jobPosting = pgTable(
     firstSeen: timestamp("first_seen", { withTimezone: true }).notNull().defaultNow(),
     lastSeen: timestamp("last_seen", { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    // Full job description as PLAIN TEXT (not HTML), normalized by
+    // src/lib/hiring/postingDescription.ts. Nullable because it arrives on
+    // each ATS's next sync, and some ATSs never provide one.
+    description: text("description"),
   },
   (t) => ({
     companyExternalUnique: unique("job_posting_company_external_unique").on(

@@ -10,6 +10,9 @@ export interface NormalizedPosting {
   url: string;
   department?: string;
   postedAt?: Date;
+  // Already-normalized plain text (the adapter normalizes via
+  // normalizePostingDescription; sync.ts stores it verbatim).
+  description?: string;
 }
 
 /**
