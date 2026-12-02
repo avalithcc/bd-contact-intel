@@ -29,6 +29,7 @@ import {
 } from "@/lib/mailer/emailLayout";
 import { TENDERS_ENABLED } from "@/lib/tenders/enabled";
 import { NO_TENDERS, renderTenderSections, tenderCount, type DigestTenders } from "@/lib/tasks/digestTenders";
+import { bounceCount, renderBounceSection, type DigestBounce } from "@/lib/tasks/digestBounces";
 
 export interface DigestTask extends TaskSubjectInput {
   id: string;
@@ -146,7 +147,11 @@ function tendersLabel(n: number): string {
   return `${n} ${n === 1 ? "licitación" : "licitaciones"} por cerrar`;
 }
 
-function buildSubject(groups: DigestGroups<DigestTask>, expiring: readonly ExpiringFollowUp[], tenders: DigestTenders): string {
+function bouncesLabel(n: number): string {
+  return `${n} ${n === 1 ? "rebote" : "rebotes"} de correo`;
+}
+
+function buildSubject(groups: DigestGroups<DigestTask>, expiring: readonly ExpiringFollowUp[], tenders: DigestTenders, bounces: readonly DigestBounce[]): string {
   const parts: string[] = [];
   if (groups.today.length > 0) parts.push(`${groups.today.length} para hoy`);
   if (groups.overdue.length > 0) {
@@ -156,7 +161,8 @@ function buildSubject(groups: DigestGroups<DigestTask>, expiring: readonly Expir
   if (groups.yesterday.length > 0) parts.push(`${groups.yesterday.length} de ayer`);
   if (expiring.length > 0) parts.push(followUpsLabel(expiring.length));
   if (tenderCount(tenders) > 0) parts.push(tendersLabel(tenderCount(tenders)));
-  // Only follow-ups and tenders: there are no tasks for the "Tus tareas de hoy" lead to be about.
+  if (bounceCount(bounces) > 0) parts.push(bouncesLabel(bounceCount(bounces)));
+  // Only follow-ups, tenders and bounces: there are no tasks for the "Tus tareas de hoy" lead to be about.
   if (groups.today.length + groups.overdue.length + groups.yesterday.length === 0) return `${parts.join(", ")} en Avalith CRM`;
   return `Tus tareas de hoy — ${parts.join(", ")}`;
 }
@@ -167,7 +173,7 @@ function joinNatural(parts: string[]): string {
 }
 
 /** "Tenés 1 tarea para hoy y 1 pendiente de ayer." — the one-line summary (also the inbox preheader). */
-function buildSummary(groups: DigestGroups<DigestTask>, expiring: readonly ExpiringFollowUp[], tenders: DigestTenders): string {
+function buildSummary(groups: DigestGroups<DigestTask>, expiring: readonly ExpiringFollowUp[], tenders: DigestTenders, bounces: readonly DigestBounce[]): string {
   const parts: string[] = [];
   if (groups.today.length > 0) {
     const noun = groups.today.length === 1 ? "tarea" : "tareas";
@@ -183,6 +189,7 @@ function buildSummary(groups: DigestGroups<DigestTask>, expiring: readonly Expir
   }
   if (expiring.length > 0) parts.push(followUpsLabel(expiring.length));
   if (tenderCount(tenders) > 0) parts.push(tendersLabel(tenderCount(tenders)));
+  if (bounceCount(bounces) > 0) parts.push(bouncesLabel(bounceCount(bounces)));
   return `Tenés ${joinNatural(parts)}.`;
 }
 
@@ -270,7 +277,7 @@ function renderFollowUpSection(all: readonly ExpiringFollowUp[], siteBaseUrl: st
 }
 
 /** At-a-glance counts strip: one cell per non-empty group (empty groups stay omitted), in section order. */
-function countsStrip(groups: DigestGroups<DigestTask>, expiring: readonly ExpiringFollowUp[], tenders: DigestTenders): string {
+function countsStrip(groups: DigestGroups<DigestTask>, expiring: readonly ExpiringFollowUp[], tenders: DigestTenders, bounces: readonly DigestBounce[]): string {
   const shown = (
     [
       [groups.today.length, "Para hoy", "warn"],
@@ -278,6 +285,7 @@ function countsStrip(groups: DigestGroups<DigestTask>, expiring: readonly Expiri
       [groups.overdue.length, "Atrasadas", "danger"],
       [expiring.length, "Por vencer", "danger"],
       [tenderCount(tenders), "Licitaciones", "danger"],
+      [bounceCount(bounces), "Rebotes", "danger"],
     ] as const
   ).filter(([n]) => n > 0);
   const cells = shown.map(
@@ -287,8 +295,14 @@ function countsStrip(groups: DigestGroups<DigestTask>, expiring: readonly Expiri
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.surface1}" style="margin:0 0 24px;background-color:${C.surface1};border:1px solid ${C.line};border-radius:8px;border-collapse:separate;"><tr>${cells.join("")}</tr></table>`;
 }
 
+/** The title when there are no tasks: the one source that is there names it, several fall back to a general one. */
+function lonelyTitle(followUps: number, tenders: number, bounces: number): string {
+  if (bounces === 0) return followUps === 0 ? "Licitaciones por cerrar" : tenders === 0 ? "Tus seguimientos por vencer" : "Lo que vence pronto";
+  return followUps + tenders === 0 ? "Rebotes de correo" : "Lo que necesita tu atención";
+}
+
 const digestReason = (tendersEnabled: boolean): string =>
-  `Recibís este resumen cada mañana porque tenés ${tendersEnabled ? "tareas, seguimientos o licitaciones por cerrar" : "tareas o seguimientos"} en Avalith CRM. Si no hay nada por atender, no enviamos nada.`;
+  `Recibís este resumen cada mañana porque tenés ${tendersEnabled ? "tareas, seguimientos, licitaciones por cerrar o rebotes" : "tareas, seguimientos o rebotes"} en Avalith CRM. Si no hay nada por atender, no enviamos nada.`;
 
 /**
  * Builds the digest's subject/html/text, or `null` when every group AND the expiring follow-ups are empty
@@ -303,15 +317,16 @@ export function buildDigestEmail(
   expiring: readonly ExpiringFollowUp[] = [],
   tendersIn: DigestTenders = NO_TENDERS,
   tendersEnabled: boolean = TENDERS_ENABLED,
+  bounces: readonly DigestBounce[] = [],
 ): DigestEmail | null {
   // Paused module: whatever the caller passes, the digest has no tender block, count, wording or link.
   const tenders = tendersEnabled ? tendersIn : NO_TENDERS;
   const DIGEST_REASON = digestReason(tendersEnabled);
   // Every source counts here. This check once ignored follow-ups and a BD with no tasks got no warning, which is the BD who needs it.
-  if (groups.today.length + groups.overdue.length + groups.yesterday.length + expiring.length + tenderCount(tenders) === 0) return null;
+  if (groups.today.length + groups.overdue.length + groups.yesterday.length + expiring.length + tenderCount(tenders) + bounceCount(bounces) === 0) return null;
 
-  const subject = buildSubject(groups, expiring, tenders);
-  const summary = buildSummary(groups, expiring, tenders);
+  const subject = buildSubject(groups, expiring, tenders, bounces);
+  const summary = buildSummary(groups, expiring, tenders, bounces);
   const firstName = recipient.name.split(" ")[0] || recipient.name;
   const hasTasks = groups.today.length + groups.overdue.length + groups.yesterday.length > 0;
   const ctaUrl = `${siteBaseUrl}/tasks`;
@@ -325,21 +340,23 @@ export function buildDigestEmail(
   ].filter((s) => s.text !== "");
   const followUps = renderFollowUpSection(expiring, siteBaseUrl);
   const tenderBlock = renderTenderSections(tenders, siteBaseUrl);
+  const bounceBlock = renderBounceSection(bounces, siteBaseUrl);
 
   const bodyHtml =
     `<p style="margin:0 0 16px;font-family:${FONT_STACK};font-size:15px;line-height:1.6;color:${C.ink};">${escapeHtml(greeting)} ${escapeHtml(summary)}</p>` +
-    countsStrip(groups, expiring, tenders) +
+    countsStrip(groups, expiring, tenders, bounces) +
     (hasTasks ? emailButton("Ver mis tareas", ctaUrl) : "") +
     sections.map((s) => s.html).join("") +
     (hasTasks ? emailButton("Ver mis tareas", ctaUrl) : "") +
     followUps.html +
-    tenderBlock.html;
+    tenderBlock.html +
+    bounceBlock.html;
 
   const html = renderEmail({
     subject,
     preheader: summary,
     eyebrow: "Resumen diario",
-    title: hasTasks ? "Tu resumen de tareas" : expiring.length === 0 ? "Licitaciones por cerrar" : tenderCount(tenders) === 0 ? "Tus seguimientos por vencer" : "Lo que vence pronto",
+    title: hasTasks ? "Tu resumen de tareas" : lonelyTitle(expiring.length, tenderCount(tenders), bounceCount(bounces)),
     bodyHtml,
     reason: DIGEST_REASON,
     replies: false,
@@ -352,7 +369,8 @@ export function buildDigestEmail(
       `${greeting}\n\n${summary}\n\n${sections.map((s) => s.text).join("\n")}` +
       (hasTasks ? `\nVer mis tareas: ${ctaUrl}\n` : "") +
       (followUps.text ? `\n${followUps.text}` : "") +
-      (tenderBlock.text ? `\n${tenderBlock.text}` : ""),
+      (tenderBlock.text ? `\n${tenderBlock.text}` : "") +
+      (bounceBlock.text ? `\n${bounceBlock.text}` : ""),
     reason: DIGEST_REASON,
     replies: false,
   });

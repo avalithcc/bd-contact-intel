@@ -8,9 +8,12 @@ import {
   claimDigestSend,
   getDigestTasksForAllBds,
   getExpiringFollowUpsForAllBds,
+  getLastSentDigestAtByBd,
+  getRecentBounceRowsForAllBds,
   markDigestFailed,
   markDigestSent,
 } from "@/lib/tasks/digestQueries";
+import { earliestBounceWindowStart, selectBounceRowsByBd } from "@/lib/tasks/digestBounces";
 import { buildDigestRecipients, groupDigestTaskRowsByBd } from "@/lib/tasks/digestRecipients";
 import { getClosingTendersForDigest, getTenderDigestRecipients } from "@/lib/tenders/digestQueries";
 import { loadTenderDigestPlan } from "@/lib/tenders/digestGate";
@@ -61,7 +64,7 @@ interface DigestResult {
   sent: boolean;
   skippedReason?: "no_open_tasks_due" | "dry_run" | "already_claimed" | "send_failed";
   subject?: string;
-  counts?: { today: number; overdue: number; yesterday: number; expiringFollowUps: number; tenders: number };
+  counts?: { today: number; overdue: number; yesterday: number; expiringFollowUps: number; tenders: number; bounces: number };
   error?: string;
 }
 
@@ -92,7 +95,15 @@ export async function GET(request: Request) {
   // Paused module (TENDERS_ENABLED): nothing is read, so no tender reaches any recipient.
   const tenderPlan = await loadTenderDigestPlan(now, { getClosing: (n) => getClosingTendersForDigest(n), getRecipients: () => getTenderDigestRecipients() });
 
-  const recipients = buildDigestRecipients(byBd, followUpsByBd, tenderPlan);
+  // Bounces Gmail sync recorded on each BD's own mailbox since their last sent digest (7 days at most, 24h when they have none).
+  // A BD whose only news is a bounce must not be skipped either, so they join the recipient union.
+  // Order matters: the last-sent map decides how far back the bounce read must reach, so it is read FIRST and the read
+  // is bounded by the earliest window across the BDs rather than by a flat 7 days.
+  const lastSentByBd = await getLastSentDigestAtByBd();
+  const bounceRows = await getRecentBounceRowsForAllBds(earliestBounceWindowStart(now, lastSentByBd));
+  const bouncesByBd = selectBounceRowsByBd(bounceRows, lastSentByBd, now);
+
+  const recipients = buildDigestRecipients(byBd, followUpsByBd, tenderPlan, bouncesByBd);
 
   const results: DigestResult[] = [];
 
@@ -100,7 +111,7 @@ export async function GET(request: Request) {
     const first = { bdEmail: recipient.bdEmail, bdName: recipient.bdName };
     const groups = groupDigestTasks(recipient.tasks, boundaries);
     const expiring = selectExpiringFollowUps(followUpsByBd.get(bdId) ?? [], boundaries.today);
-    const email = buildDigestEmail({ name: first.bdName, email: first.bdEmail }, groups, siteBaseUrl, expiring, recipient.tenders);
+    const email = buildDigestEmail({ name: first.bdName, email: first.bdEmail }, groups, siteBaseUrl, expiring, recipient.tenders, undefined, recipient.bounces);
 
     if (!email) {
       results.push({ bdId, bdEmail: first.bdEmail, sent: false, skippedReason: "no_open_tasks_due" });
@@ -113,6 +124,7 @@ export async function GET(request: Request) {
       yesterday: groups.yesterday.length,
       expiringFollowUps: expiring.length,
       tenders: tenderCount(recipient.tenders),
+      bounces: recipient.bounces.length,
     };
 
     if (dryRun) {

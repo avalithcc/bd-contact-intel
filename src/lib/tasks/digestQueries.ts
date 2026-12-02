@@ -6,14 +6,15 @@
  * directly; the tested logic lives in src/lib/tasks/digest.ts (pure
  * grouping/rendering) and src/lib/tasks/argentinaDate.ts (pure day math).
  */
-import { and, asc, eq, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { bd, company, followUpQueueItem, person, task, taskDigestSend } from "@/db/schema";
+import { activity, bd, company, followUpQueueItem, person, task, taskDigestSend } from "@/db/schema";
 import { FOLLOW_UP_EXPIRY_DAYS } from "@/lib/followUp/cycle";
 import { openCycleRowSql } from "@/lib/followUp/openCycle";
 import { EXPIRY_WARNING_DAYS, type DigestFollowUpRow, type DigestTask } from "@/lib/tasks/digest";
 import { addDaysToDateString } from "@/lib/tasks/argentinaDate";
 import { abandonedClaimCutoff } from "@/lib/tasks/digestClaim";
+import { type DigestBounceDbRow } from "@/lib/tasks/digestBounces";
 
 export interface DigestTaskRow extends DigestTask {
   bdId: string;
@@ -176,4 +177,56 @@ export async function markDigestSent(id: string, info: DigestSendCounts): Promis
 /** `error` must already be sanitized — see src/lib/tasks/sendErrorSanitizer.ts. */
 export async function markDigestFailed(id: string, error: string): Promise<void> {
   await db.update(taskDigestSend).set({ status: "failed", error }).where(eq(taskDigestSend.id, id));
+}
+
+/** When each BD's last `sent` digest went out; a BD with none is absent. One grouped read over a table with a row per BD per day. */
+export async function getLastSentDigestAtByBd(): Promise<Map<string, Date>> {
+  const rows = await db
+    .select({ bdId: taskDigestSend.bdId, lastSentAt: sql<Date | string | null>`max(${taskDigestSend.sentAt})` })
+    .from(taskDigestSend)
+    .where(eq(taskDigestSend.status, "sent"))
+    .groupBy(taskDigestSend.bdId);
+  // Raw aggregates come back as strings; normalize here.
+  return new Map(rows.flatMap((r) => (r.lastSentAt === null ? [] : [[r.bdId, new Date(r.lastSentAt)] as const])));
+}
+
+/**
+ * Every `email_bounced` activity recorded since `since`, with the BD whose mailbox saw the notification
+ * (`activity.actor_bd_id`, so a BD is only ever told about their own) and the contact. One batched read; the per-BD
+ * window is then applied by `selectBounceRowsByBd`. Merged-away contacts are skipped: their record is not the live one.
+ *
+ * `since` is the EARLIEST window across the BDs (`earliestBounceWindowStart`), not a flat 7 days. A flat 7 days made the
+ * row cap below bite up to seven times sooner for nothing, because most BDs only ever read 24 hours.
+ *
+ * TWO THINGS ABOUT THE CAP, both of which were silent before. The order is `created_at desc` ACROSS all BDs, so hitting
+ * the cap drops the oldest rows overall instead of amputating whichever BDs sort last by id — the previous
+ * `asc(bd.id)` ordering meant one mass bounce could cost a whole BD their entire digest while nothing was logged.
+ * And reaching the cap is now logged, because "a BD quietly got no digest" is not something to discover from a user
+ * report. One bounce writes one activity per contact holding the address, so a single dead domain can produce hundreds
+ * of rows and this is reachable.
+ */
+export async function getRecentBounceRowsForAllBds(since: Date, limit = 2000): Promise<DigestBounceDbRow[]> {
+  const rows = await db
+    .select({
+      personId: person.id,
+      firstName: person.firstName,
+      lastName: person.lastName,
+      company: sql<string | null>`coalesce(${company.displayName}, ${person.company})`,
+      createdAt: activity.createdAt,
+      metadata: activity.metadata,
+      bdId: bd.id,
+      bdEmail: bd.email,
+      bdName: bd.name,
+    })
+    .from(activity)
+    .innerJoin(bd, eq(activity.actorBdId, bd.id))
+    .innerJoin(person, eq(activity.personId, person.id))
+    .leftJoin(company, eq(person.companyKey, company.companyKey))
+    .where(and(eq(activity.type, "email_bounced"), gte(activity.createdAt, since), isNull(person.mergedIntoId)))
+    .orderBy(desc(activity.createdAt))
+    .limit(limit);
+  if (rows.length === limit) {
+    console.error(`[tasks-digest] bounce_read_hit_cap ${JSON.stringify({ limit, since: since.toISOString() })}`);
+  }
+  return rows.map((r) => ({ ...r, metadata: (r.metadata ?? null) as Record<string, unknown> | null }));
 }
