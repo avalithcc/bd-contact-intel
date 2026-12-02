@@ -1,3 +1,4 @@
+import { normalizePostingDescription } from "./postingDescription";
 import type { JobSource, NormalizedPosting } from "./types";
 
 export interface LeverConfig {
@@ -9,6 +10,12 @@ interface LeverPosting {
   text: string;
   hostedUrl: string;
   createdAt?: number; // epoch ms
+  // Lever splits an ad in three: `description` is only the opening
+  // paragraph(s); the responsibilities / requirements sections live in
+  // `lists[]` and the closing text (pay range, benefits) in `additional`.
+  description?: unknown;
+  lists?: unknown;
+  additional?: unknown;
   categories?: {
     location?: string;
     team?: string;
@@ -33,6 +40,25 @@ function isLeverPosting(entry: unknown): entry is LeverPosting {
     typeof (entry as { text?: unknown }).text === "string" &&
     typeof (entry as { hostedUrl?: unknown }).hostedUrl === "string"
   );
+}
+
+/**
+ * Lever's list response already carries the whole ad, in three pieces. Joins
+ * them in reading order as HTML and funnels the result through the shared
+ * normalizer. `descriptionPlain` is deliberately not used: it holds only the
+ * opening, so it would drop the requirements and the pay range.
+ */
+export function leverDescription(p: LeverPosting): string | undefined {
+  const parts: string[] = [];
+  if (typeof p.description === "string") parts.push(p.description);
+  if (Array.isArray(p.lists)) {
+    for (const list of p.lists as { text?: unknown; content?: unknown }[]) {
+      if (typeof list?.text === "string") parts.push(`<div>${list.text}</div>`);
+      if (typeof list?.content === "string") parts.push(`<ul>${list.content}</ul>`);
+    }
+  }
+  if (typeof p.additional === "string") parts.push(p.additional);
+  return normalizePostingDescription(parts.join("\n")) ?? undefined;
 }
 
 // Sanity bound on how many postings a single company's response can
@@ -88,6 +114,7 @@ export const leverSource: JobSource = {
       url: p.hostedUrl,
       department: p.categories?.team ?? p.categories?.department,
       postedAt: p.createdAt ? new Date(p.createdAt) : undefined,
+      description: leverDescription(p),
     }));
   },
 };

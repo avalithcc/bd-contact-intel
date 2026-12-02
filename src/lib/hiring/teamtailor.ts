@@ -1,3 +1,4 @@
+import { normalizePostingDescription } from "./postingDescription";
 import type { JobSource, NormalizedPosting } from "./types";
 
 export interface TeamtailorConfig {
@@ -18,7 +19,7 @@ interface TeamtailorItem {
   title: string;
   url: string;
   date_published?: string;
-  content_html?: string;
+  content_html?: unknown;
   // Present on most boards but NOT part of the JSON Feed spec itself — a
   // bare-minimum-compliant item only guarantees `id`/`title`/`url`, so this
   // is read defensively (see extractLocation below).
@@ -115,6 +116,10 @@ export const teamtailorSource: JobSource = {
       location: extractLocation(p),
       url: p.url,
       postedAt: p.date_published ? new Date(p.date_published) : undefined,
+      description:
+        normalizePostingDescription(
+          typeof p.content_html === "string" ? p.content_html : undefined,
+        ) ?? undefined,
     }));
   },
 };
