@@ -213,6 +213,46 @@ describe("gate 2: the generator can refuse", () => {
     assert.equal(companyFactRefusal("Acme", null), "no_open_posting");
     assert.equal(companyFactRefusal("Acme", company({ totalCount: 0, postings: [] })), "no_open_posting");
   });
+
+  const other = { id: "o", title: "Backend", location: "London", market: "other" as const, url: "u", postedAt: null, firstSeen: NOW };
+
+  // Mutation caught: gating on latamCount alone (or requiring both markets) would refuse a LATAM-only company.
+  it("allows a company with LATAM postings and no US ones", () => {
+    assert.equal(companyFactRefusal("Acme", company({ latamCount: 2, usCount: 0 })), null);
+  });
+
+  // Mutation caught: gating on usCount alone would refuse a US-less LATAM company; the previous test covers the mirror.
+  it("allows a company with US postings and no LATAM ones", () => {
+    assert.equal(companyFactRefusal("Acme", company({ latamCount: 0, usCount: 3 })), null);
+  });
+
+  // Mutation caught: deleting the gate, or returning another reason for it.
+  it("refuses a company whose open postings are all outside LATAM and the US", () => {
+    const c = company({ postings: [other], totalCount: 4, latamCount: 0, usCount: 0, otherCount: 4 });
+    assert.equal(companyFactRefusal("Acme", c), "no_serviceable_market");
+  });
+
+  // Mutation caught: placing the market check before the no_open_posting check (zero counts would then read as no market).
+  it("keeps no_open_posting for a company with no postings at all", () => {
+    const c = company({ totalCount: 0, postings: [], latamCount: 0, usCount: 0, otherCount: 0 });
+    assert.equal(companyFactRefusal("Acme", c), "no_open_posting");
+  });
+
+  // Mutation caught: deriving the market from company.postings.some(...) instead of the counts; the sample is capped.
+  it("reads the full-set counts, not the sampled postings", () => {
+    const c = company({ postings: [other], totalCount: 31, latamCount: 30, usCount: 0, otherCount: 1 });
+    assert.equal(companyFactRefusal("Acme", c), null);
+  });
+
+  // Mutation caught: adding an offshoreCount condition to the gate (the owner declined that option).
+  it("does not gate on offshore-hub postings", () => {
+    assert.equal(companyFactRefusal("Acme", company({ latamCount: 1, usCount: 0, offshoreCount: 5 })), null);
+  });
+
+  // Mutation caught: running the market check before the name checks.
+  it("still reports a missing name before a missing market", () => {
+    assert.equal(companyFactRefusal("", company({ latamCount: 0, usCount: 0 })), "no_company_name");
+  });
 });
 
 describe("this path cannot send", () => {

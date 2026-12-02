@@ -1965,6 +1965,7 @@ export const en = {
       no_company_name: "No company name to write from",
       company_is_sender: "The recipient company is Avalith",
       no_open_posting: "No concrete open posting to write from",
+      no_serviceable_market: "No live LATAM or US posting: Avalith has no market to serve there",
       invalid_model_output: "The model returned something unusable",
       banned_vocabulary: "The draft used banned vocabulary",
       language_unknown: "The person has no country, or a country outside the language lists: fill in the country to write to them",

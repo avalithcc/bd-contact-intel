@@ -41,6 +41,7 @@ export type RefusalReason =
   | "no_company_name"
   | "company_is_sender"
   | "no_open_posting"
+  | "no_serviceable_market"
   | "invalid_model_output"
   | "banned_vocabulary"
   | "language_unknown"
@@ -205,5 +206,11 @@ export function companyFactRefusal(companyName: string | null | undefined, compa
   if (!name || NO_NAME.test(name)) return "no_company_name";
   if (/avalith/i.test(name)) return "company_is_sender";
   if (!company || company.totalCount === 0 || company.postings.length === 0) return "no_open_posting";
+  // Owner decision (2026-12-02), made against production measurements: of the 19 people emailed who had a live posting, 9 (47%)
+  // were at companies with ZERO live LATAM postings, and the open IT postings at the companies we emailed split 480 other / 383 us /
+  // 122 latam. Subjects like "Senior backend role open in London" pitched LATAM nearshore to companies hiring in neither market.
+  // Refused here, not ranked lower. Read the counts, never `postings`: that is a capped sample, the counts cover the full open set.
+  // offshoreCount is deliberately NOT part of this gate: the owner was offered excluding offshore-hub companies and did not take it.
+  if (company.latamCount === 0 && company.usCount === 0) return "no_serviceable_market";
   return null;
 }
