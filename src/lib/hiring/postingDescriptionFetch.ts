@@ -3,10 +3,10 @@
 // helper lives in postingDescriptionFill.ts.
 import { normalizePostingDescription } from "./postingDescription";
 
-// One small response (~6KB of JSON), and a draft is waiting on it, so this is
-// tighter than the 15s the whole-board list call gets in greenhouse.ts. A
-// description is optional: giving up fast beats stalling a draft on a slow ATS.
-const FETCH_TIMEOUT_MS = 10_000;
+// One small response (~6KB of JSON). Real Greenhouse fetches measured 287ms, 540ms and 612ms, so 4s is about seven times the observed
+// worst case. A description is optional and negative results are not cached (a dead board re-pays this on every run), so the cap is what
+// bounds a hanging board; do not raise it without new measurements. It runs inside the prospecting run's pre-fill slice (PREFILL_BUDGET_MS).
+const FETCH_TIMEOUT_MS = 4_000;
 
 // Exact hostnames, matched by set membership (never a pattern, so a lookalike
 // such as boards.eu.greenhouse.io.evil.com cannot match). The EU-region boards

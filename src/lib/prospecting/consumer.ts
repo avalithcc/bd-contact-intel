@@ -15,6 +15,9 @@ import { prospectDraft, sequenceDraft, sequenceMember, signal } from "@/db/schem
 import { and, eq, isNull } from "drizzle-orm";
 import { argentinaInstantDayWindow } from "@/lib/tasks/argentinaDate";
 import { getCompanyPostingsForKey } from "@/lib/hiring/queries";
+import { fillCompanyPostingDescriptions, readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
+import { loadPostingNotes } from "@/lib/outreach/postingNotes";
+import { PREFILL_BUDGET_MS, prefillCompanies, type PrefillSummary } from "@/lib/prospecting/prefill";
 import { LEADERSHIP_ROLE_GROUPS } from "@/lib/hiring/leadership";
 import { lastContactAtSql } from "@/lib/outreach/lastContact";
 import { openCycleRowSql } from "@/lib/followUp/openCycle";
@@ -155,6 +158,8 @@ export interface ConsumeSummary {
   stoppedEarly: boolean;
   /** Planned signals (to draft or refuse) NOT worked because the deadline passed: still unconsumed, the next run takes them. */
   leftForNextRun: number;
+  /** The pre-fill phase: how many companies had their posting texts fetched, failed, or were skipped when its time slice ran out. */
+  prefill: PrefillSummary;
 }
 
 /** The compliance address (the footer's) and the email of one person, read before the model is called: no audience, no draft. */
@@ -180,7 +185,8 @@ async function draftOne(c: ProspectCandidate, generate: typeof generateText | un
   const built = buildPersonMessageInput({
     person: { firstName: c.firstName, lastName: c.lastName, jobTitle: c.jobTitle, roleGroup: (c.roleGroup ?? null) as RoleGroupKey | null, industry: null, companyKey: c.companyKey, company: company?.displayName ?? c.company },
     connection: null,
-    signalBodies: [],
+    // Stored text only, zero network (the run's pre-fill phase fetched it). No text means no notes: the draft is exactly what it was.
+    signalBodies: await loadPostingNotes(() => readStoredPostingDescriptions(c.companyKey)),
     company,
     senderName: c.bdName.trim(),
     language,
@@ -204,8 +210,14 @@ async function draftOne(c: ProspectCandidate, generate: typeof generateText | un
 export async function consumeSignals(opts: { execute: boolean; now?: Date; generate?: typeof generateText; deadlineMs?: number; clock?: () => number }): Promise<ConsumeSummary> {
   const now = opts.now ?? new Date();
   const decisions: ProspectDecision[] = planProspectRun(await readCandidates(), await readDraftedToday(now), now);
-  const summary: ConsumeSummary = { drafted: 0, refused: 0, deferred: 0, failed: 0, byReason: {}, stoppedEarly: false, leftForNextRun: 0 };
+  const summary: ConsumeSummary = { drafted: 0, refused: 0, deferred: 0, failed: 0, byReason: {}, stoppedEarly: false, leftForNextRun: 0, prefill: { filled: 0, failed: 0, skippedForTime: 0 } };
   const clock = opts.clock ?? Date.now;
+  if (opts.execute) {
+    // Only companies that will be drafted need text. The slice is also bounded by the run's own deadline.
+    const draftKeys = decisions.flatMap((d) => (d.kind === "draft" ? [d.candidate.companyKey] : []));
+    const sliceEnd = Math.min(clock() + PREFILL_BUDGET_MS, opts.deadlineMs ?? Infinity);
+    summary.prefill = await prefillCompanies(draftKeys, (k) => fillCompanyPostingDescriptions(k, { persist: true }), sliceEnd, clock);
+  }
   const count = (reason: string) => (summary.byReason[reason] = (summary.byReason[reason] ?? 0) + 1);
 
   for (const d of decisions) {
