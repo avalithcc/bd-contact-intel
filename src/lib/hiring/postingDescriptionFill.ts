@@ -23,6 +23,33 @@ export interface PostingWithDescription {
   fetched: boolean;
 }
 
+/** The company's live IT postings to describe (newest first, capped), straight from the table. One SELECT. */
+async function selectCompanyPostings(companyKey: string) {
+  return db
+    .select({
+      id: jobPosting.id,
+      title: jobPosting.title,
+      url: jobPosting.url,
+      description: jobPosting.description,
+    })
+    .from(jobPosting)
+    .where(and(eq(jobPosting.companyKey, companyKey), eq(jobPosting.isIt, true), openFreshPostingCondition()))
+    // Ranking is "newest first" by coalesce(posted_at, first_seen); ELIGIBILITY
+    // (openFreshPostingCondition, above) uses least(posted_at, first_seen).
+    // They answer different questions: which roles are the current picture of
+    // the company's hiring, versus is this posting old enough to be stale.
+    .orderBy(desc(sql`coalesce(${jobPosting.postedAt}, ${jobPosting.firstSeen})`), jobPosting.id)
+    .limit(MAX_POSTINGS_PER_COMPANY);
+}
+
+/**
+ * Stored descriptions only: one SELECT and NO outgoing request, so the draft path can use it without a time budget. Postings whose
+ * text was never fetched come back with `description: null` (buildPostingNotes skips them).
+ */
+export async function readStoredPostingDescriptions(companyKey: string): Promise<Array<{ title: string; description: string | null }>> {
+  return selectCompanyPostings(companyKey);
+}
+
 /**
  * Returns up to MAX_POSTINGS_PER_COMPANY live IT postings for the company,
  * newest first, fetching any missing description. Postings that already have
@@ -51,21 +78,7 @@ export async function fillCompanyPostingDescriptions(
   opts: { persist?: boolean } = {},
 ): Promise<PostingWithDescription[]> {
   const persist = opts.persist ?? true;
-  const rows = await db
-    .select({
-      id: jobPosting.id,
-      title: jobPosting.title,
-      url: jobPosting.url,
-      description: jobPosting.description,
-    })
-    .from(jobPosting)
-    .where(and(eq(jobPosting.companyKey, companyKey), eq(jobPosting.isIt, true), openFreshPostingCondition()))
-    // Ranking is "newest first" by coalesce(posted_at, first_seen); ELIGIBILITY
-    // (openFreshPostingCondition, above) uses least(posted_at, first_seen).
-    // They answer different questions: which roles are the current picture of
-    // the company's hiring, versus is this posting old enough to be stale.
-    .orderBy(desc(sql`coalesce(${jobPosting.postedAt}, ${jobPosting.firstSeen})`), jobPosting.id)
-    .limit(MAX_POSTINGS_PER_COMPANY);
+  const rows = await selectCompanyPostings(companyKey);
 
   const out: PostingWithDescription[] = await Promise.all(
     rows.map(async (r) => {

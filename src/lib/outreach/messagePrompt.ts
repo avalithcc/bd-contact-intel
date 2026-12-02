@@ -213,8 +213,8 @@ function summarizeHistory(history: OutreachHistoryMessage[]): string | null {
 // Same budget rationale as MAX_HISTORY_MESSAGES/MAX_HISTORY_MESSAGE_CHARS
 // above, applied to research notes (signal.data.body rows) instead of
 // conversation messages.
-const MAX_NOTES = 10;
-const MAX_NOTE_CHARS = 600;
+export const MAX_NOTES = 10;
+export const MAX_NOTE_CHARS = 600;
 
 /**
  * Formats research notes (e.g. `signal.data.body` — LinkedIn profile

@@ -385,3 +385,137 @@ test("the run's audit row is written by the real dependency, and the switch quer
   assert.equal(rows.length, 1);
   assert.equal((rows[0]!.metadata as { trigger: string }).trigger, "cron");
 });
+
+// Posting text in the prompt. The fetch is stubbed globally: no request leaves the process, and the count is the assertion.
+async function setPosting(ck: string, patch: { url?: string; description?: string | null }) {
+  const { db } = await import("@/db");
+  const { jobPosting } = await import("@/db/schema");
+  const { eq } = await import("drizzle-orm");
+  await db.update(jobPosting).set(patch).where(eq(jobPosting.companyKey, ck));
+}
+const storedDescription = async (ck: string) => {
+  const { db } = await import("@/db");
+  const { jobPosting } = await import("@/db/schema");
+  const { eq } = await import("drizzle-orm");
+  return (await db.select({ d: jobPosting.description }).from(jobPosting).where(eq(jobPosting.companyKey, ck)))[0]!.d;
+};
+async function withStubbedFetch<T>(body: string, fn: (urls: string[]) => Promise<T>, status = 200): Promise<T> {
+  const real = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (input: unknown) => {
+    urls.push(String(input));
+    return new Response(JSON.stringify({ content: body }), { status });
+  }) as typeof fetch;
+  try {
+    return await fn(urls);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+const ROLE = "Own the ledger and reconciliation engine behind our payments platform.";
+const gh = (ck: string) => `https://job-boards.greenhouse.io/${ck}/jobs/123`;
+
+test("pre-fill fetches a drafted company's text once, stores it, and the prompt carries it (catches signalBodies: [])", async () => {
+  const { consumeSignals } = await import("@/lib/prospecting/consumer");
+  const a = await seed("fillme");
+  await setPosting(a.ck, { url: gh(a.ck) });
+  await produce(a.bdId);
+  const m = fakeModel();
+  await withStubbedFetch(`<p>${ROLE}</p>`, async (urls) => {
+    const summary = await consumeSignals({ execute: true, generate: m.generate });
+    assert.equal(urls.filter((u) => u.includes(a.ck)).length, 1, "one fetch, in the pre-fill phase");
+    assert.ok(summary.prefill.filled >= 1);
+    assert.equal(summary.prefill.skippedForTime, 0);
+  });
+  assert.ok((await storedDescription(a.ck))?.includes("reconciliation engine"));
+  assert.ok(m.calls.some((p) => p.includes("reconciliation engine")), "the role text reached the model prompt");
+});
+
+test("the draft path makes no network call when the text is already stored (catches draftOne fetching)", async () => {
+  const { consumeSignals } = await import("@/lib/prospecting/consumer");
+  const a = await seed("stored");
+  await setPosting(a.ck, { url: gh(a.ck), description: ROLE });
+  await produce(a.bdId);
+  const m = fakeModel();
+  await withStubbedFetch("<p>other</p>", async (urls) => {
+    await consumeSignals({ execute: true, generate: m.generate });
+    assert.equal(urls.filter((u) => u.includes(a.ck)).length, 0);
+  });
+  assert.ok(m.calls.some((p) => p.includes("reconciliation engine")));
+});
+
+test("a company with no fetchable text drafts exactly as before: no research notes block (catches a notes block for nothing)", async () => {
+  const { consumeSignals } = await import("@/lib/prospecting/consumer");
+  const a = await seed("notext");
+  await produce(a.bdId);
+  const m = fakeModel();
+  await consumeSignals({ execute: true, generate: m.generate });
+  const [sig] = await signalsOf(a.ck);
+  assert.equal((await draftsOf(sig!.id))[0]?.outcome, "drafted");
+  assert.ok(m.calls.every((p) => !p.includes("Research notes about this contact")));
+});
+
+test("a deferred company is never filled (catches filling every planned decision)", async () => {
+  const { consumeSignals } = await import("@/lib/prospecting/consumer");
+  const a = await seed("deferred", { enabled: false });
+  await setPosting(a.ck, { url: gh(a.ck) });
+  await produce(a.bdId);
+  await withStubbedFetch(`<p>${ROLE}</p>`, async (urls) => {
+    await consumeSignals({ execute: true, generate: fakeModel().generate });
+    assert.equal(urls.filter((u) => u.includes(a.ck)).length, 0);
+  });
+});
+
+test("an exhausted pre-fill slice still drafts, without notes (catches the slice blocking the draft loop)", async () => {
+  const { consumeSignals } = await import("@/lib/prospecting/consumer");
+  const { PREFILL_BUDGET_MS } = await import("@/lib/prospecting/prefill");
+  const a = await seed("slice");
+  await setPosting(a.ck, { url: gh(a.ck) });
+  await produce(a.bdId);
+  const m = fakeModel();
+  // A clock that jumps past the slice right after the first read: the draft loop has no deadline here, so it still runs.
+  let reads = 0;
+  const clock = () => (reads++ === 0 ? 0 : PREFILL_BUDGET_MS + 1);
+  await withStubbedFetch(`<p>${ROLE}</p>`, async (urls) => {
+    const summary = await consumeSignals({ execute: true, generate: m.generate, clock });
+    assert.equal(urls.filter((u) => u.includes(a.ck)).length, 0, "not filled");
+    assert.ok(summary.prefill.skippedForTime >= 1);
+  });
+  const [sig] = await signalsOf(a.ck);
+  assert.equal((await draftsOf(sig!.id))[0]?.outcome, "drafted");
+  assert.ok(m.calls.every((p) => !p.includes("reconciliation engine")));
+});
+
+test("a dead board (404, text stays null) is never re-fetched by the draft path, even with the slice exhausted (catches draftOne calling the fill)", async () => {
+  const { consumeSignals } = await import("@/lib/prospecting/consumer");
+  const { PREFILL_BUDGET_MS } = await import("@/lib/prospecting/prefill");
+  const a = await seed("deadboard");
+  await setPosting(a.ck, { url: gh(a.ck), description: null });
+  await produce(a.bdId);
+  const m = fakeModel();
+  let reads = 0;
+  const clock = () => (reads++ === 0 ? 0 : PREFILL_BUDGET_MS + 1);
+  await withStubbedFetch("", async (urls) => {
+    await consumeSignals({ execute: true, generate: m.generate, clock });
+    assert.equal(urls.filter((u) => u.includes(a.ck)).length, 0, "the draft path must not pay a fetch for a dead board");
+  }, 404);
+  assert.equal(await storedDescription(a.ck), null);
+  const [sig] = await signalsOf(a.ck);
+  assert.equal((await draftsOf(sig!.id))[0]?.outcome, "drafted");
+});
+
+test("a refused company is never filled (catches filling every candidate instead of only the drafted ones)", async () => {
+  const { consumeSignals } = await import("@/lib/prospecting/consumer");
+  const { db } = await import("@/db");
+  const { task } = await import("@/db/schema");
+  const a = await seed("refusedfill");
+  await db.insert(task).values({ personId: a.personId, companyKey: a.ck, assignedToBdId: a.bdId, title: "Follow up", status: "open" });
+  await setPosting(a.ck, { url: gh(a.ck) });
+  await produce(a.bdId);
+  await withStubbedFetch(`<p>${ROLE}</p>`, async (urls) => {
+    await consumeSignals({ execute: true, generate: fakeModel().generate });
+    assert.equal(urls.filter((u) => u.includes(a.ck)).length, 0);
+  });
+  const [sig] = await signalsOf(a.ck);
+  assert.equal((await draftsOf(sig!.id))[0]?.outcome, "refused");
+});

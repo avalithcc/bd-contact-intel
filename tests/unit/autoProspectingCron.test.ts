@@ -13,7 +13,7 @@ import {
 import type { ConsumeSummary } from "@/lib/prospecting/consumer";
 
 const ADMIN = "00000000-0000-4000-8000-000000000001";
-const summary = (o: Partial<ConsumeSummary> = {}): ConsumeSummary => ({ drafted: 0, refused: 0, deferred: 0, failed: 0, byReason: {}, stoppedEarly: false, leftForNextRun: 0, ...o });
+const summary = (o: Partial<ConsumeSummary> = {}): ConsumeSummary => ({ drafted: 0, refused: 0, deferred: 0, failed: 0, byReason: {}, stoppedEarly: false, leftForNextRun: 0, prefill: { filled: 0, failed: 0, skippedForTime: 0 }, ...o });
 
 function fakeDeps(o: { enabled?: boolean; admins?: string[]; produced?: string[]; consumed?: ConsumeSummary; now?: number } = {}) {
   const calls = { produce: 0, consume: 0, audit: [] as { actor: string; metadata: Record<string, unknown> }[], deadline: undefined as number | undefined };
