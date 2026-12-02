@@ -17,7 +17,8 @@ import { isValidBearer } from "@/lib/cronAuth";
 //     https://<your-deployment>.vercel.app/api/hiring/sync
 export const dynamic = "force-dynamic";
 // Vercel Hobby with Fluid Compute allows up to 300s. The ATS sync of every
-// target company alone takes ~60s, and startup classification runs after it.
+// target company is bounded by ATS_SYNC_BUDGET_MS (215s);
+// startup classification gets roughly 85s minus the last company's tail.
 export const maxDuration = 300;
 
 export async function GET(request: Request) {
@@ -26,7 +27,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const results = await syncAllCompanies();
+  const { results, skipped, truncated } = await syncAllCompanies();
+  if (truncated) {
+    // Not silent: a truncated run must not look like a clean one.
+    console.error(`hiring sync truncated: ${skipped} companies skipped (deadline reached)`);
+  }
 
   // Startup classification (see src/lib/hiring/startupClassification.ts)
   // runs after the ATS sync, in a small capped batch, on the AI Gateway via
@@ -45,5 +50,5 @@ export async function GET(request: Request) {
     startupClassification = { attempted: 0, classified: 0, failed: 0, error: String(error) };
   }
 
-  return NextResponse.json({ results, startupClassification });
+  return NextResponse.json({ results, skipped, truncated, startupClassification });
 }
