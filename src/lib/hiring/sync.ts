@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, isNull, max, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   jobPosting,
@@ -6,6 +6,7 @@ import {
   targetCompany,
   type TargetCompany,
 } from "@/db/schema";
+import { runSyncQueue, type SyncAllResult, type SyncQueueOptions } from "./syncQueue";
 import { JOB_SOURCES } from "./registry";
 import type { AtsKey } from "./registry";
 import { isItPosting } from "./classify";
@@ -20,21 +21,29 @@ export interface SyncResult {
   error?: string;
 }
 
+// Bookkeeping must never abort the run: syncCompany's "never throws" contract
+// (which syncAllCompanies relies on) includes this write, on both the success
+// and the catch path. Losing one sync_run row is strictly better than losing
+// the remaining companies and the truncation report.
 async function recordSyncRun(
   companyKey: string,
   startedAt: Date,
   result: Omit<SyncResult, "companyKey">,
 ): Promise<void> {
-  await db.insert(syncRun).values({
-    companyKey,
-    startedAt,
-    finishedAt: new Date(),
-    status: result.status,
-    fetched: result.fetched,
-    created: result.created,
-    closed: result.closed,
-    error: result.error ?? null,
-  });
+  try {
+    await db.insert(syncRun).values({
+      companyKey,
+      startedAt,
+      finishedAt: new Date(),
+      status: result.status,
+      fetched: result.fetched,
+      created: result.created,
+      closed: result.closed,
+      error: result.error ?? null,
+    });
+  } catch (err) {
+    console.error(`sync_run write failed for ${companyKey}`, err);
+  }
 }
 
 /**
@@ -178,23 +187,55 @@ export async function syncCompany(company: TargetCompany): Promise<SyncResult> {
 }
 
 /**
- * Sync every active target company, sequentially (with a small delay
- * between companies to be polite to their ATS endpoints). A single
- * company's failure is recorded and skipped — it never aborts the rest of
- * the run (syncCompany itself never throws).
+ * Active companies, least recently synced first, never-synced before that.
+ *
+ * THE ORDER BY IS THE FIX for a starvation bug: this used to have none, so
+ * Postgres returned roughly insertion order and the newest companies were
+ * always last. The run is hard-killed at the route's 300s wall, so the same 19
+ * companies (brex, checkr, sardine, ...) were never synced, not once. Do not
+ * "simplify" it away. The company_key tiebreaker makes the order deterministic
+ * so a truncated run resumes predictably instead of reshuffling companies
+ * that share a timestamp.
+ *
+ * The order is by last ATTEMPT (max(started_at) over every sync_run row,
+ * whatever its status), deliberately not last success. Filtering to status =
+ * 'ok' would sort a permanently failing company first forever and starve
+ * everything behind it: the same bug again.
  */
-export async function syncAllCompanies(delayMs = 500): Promise<SyncResult[]> {
-  const companies = await db
-    .select()
+export async function loadActiveCompaniesStalestFirst(): Promise<TargetCompany[]> {
+  const last = db
+    .select({ s_company_key: syncRun.companyKey, s_last_at: max(syncRun.startedAt).as("s_last_at") })
+    .from(syncRun)
+    .groupBy(syncRun.companyKey)
+    .as("s");
+  return db
+    .select(getTableColumns(targetCompany))
     .from(targetCompany)
-    .where(eq(targetCompany.active, true));
-
-  const results: SyncResult[] = [];
-  for (const company of companies) {
-    results.push(await syncCompany(company));
-    if (delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
-  return results;
+    .leftJoin(last, eq(last.s_company_key, targetCompany.companyKey))
+    .where(eq(targetCompany.active, true))
+    .orderBy(sql`${last.s_last_at} asc nulls first`, targetCompany.companyKey);
 }
+
+export interface SyncAllPorts {
+  load: () => Promise<TargetCompany[]>;
+  syncOne: (company: TargetCompany) => Promise<SyncResult>;
+}
+
+export const liveSyncAllPorts: SyncAllPorts = {
+  load: loadActiveCompaniesStalestFirst,
+  syncOne: syncCompany,
+};
+
+/**
+ * Sync active target companies, stalest first, sequentially, stopping before
+ * the first company that would START after the deadline. A single company's
+ * failure is recorded and skipped (syncCompany never throws).
+ */
+export async function syncAllCompanies(
+  opts: Omit<SyncQueueOptions<TargetCompany, SyncResult>, "load" | "syncOne"> & Partial<SyncAllPorts> = {},
+): Promise<SyncAllResult<SyncResult>> {
+  return runSyncQueue({ ...liveSyncAllPorts, ...opts });
+}
+
+export { ATS_SYNC_BUDGET_MS, SYNC_DELAY_MS } from "./syncQueue";
+export type { SyncAllResult } from "./syncQueue";
