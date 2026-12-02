@@ -1,3 +1,4 @@
+import { normalizePostingDescription } from "./postingDescription";
 import type { JobSource, NormalizedPosting } from "./types";
 
 export interface AshbyConfig {
@@ -14,6 +15,10 @@ interface AshbyPosting {
   department?: string;
   employmentType?: string;
   isListed?: boolean;
+  // Both are in the list response already; HTML is preferred because it keeps
+  // block boundaries, plain text is the fallback.
+  descriptionHtml?: unknown;
+  descriptionPlain?: unknown;
 }
 
 function isAshbyConfig(config: unknown): config is AshbyConfig {
@@ -86,6 +91,14 @@ export const ashbySource: JobSource = {
       url: p.jobUrl ?? p.applyUrl ?? "",
       department: p.department,
       postedAt: p.publishedAt ? new Date(p.publishedAt) : undefined,
+      description:
+        normalizePostingDescription(
+          typeof p.descriptionHtml === "string" ? p.descriptionHtml : undefined,
+        ) ??
+        normalizePostingDescription(
+          typeof p.descriptionPlain === "string" ? p.descriptionPlain : undefined,
+        ) ??
+        undefined,
     }));
   },
 };
