@@ -140,12 +140,11 @@ export interface BuildOutreachMessagePromptInput {
    * `withEmailHistory` sets it alongside the messages so the label cannot drift from the data.
    */
   historySource?: "linkedin" | "email";
-  // Free-text research notes about this contact — e.g. `signal.data.body`
-  // rows pasted by any BD (src/lib/outreach/personMessageInput.ts). Distinct
-  // from `history`: never another BD's private conversation content (R6),
-  // just shared research data. Optional and defaulted to none so the
-  // existing contactId-based caller (src/app/outreach/actions.ts) is
-  // unaffected.
+  // Research notes about this contact. In practice they are the company's job-ad text from `job_posting.description`, built by
+  // src/lib/outreach/postingNotes.ts: one "Company context:" note, then one note per posting. (The LinkedIn-era `signal.data.body`
+  // rows this once described do not exist in production.) Distinct from `history`: never another BD's private conversation
+  // content (R6), just shared research data. Optional and defaulted to none so the existing contactId-based caller
+  // (src/app/outreach/actions.ts) is unaffected.
   notes?: string[];
   senderName: string;
   senderTitle?: string;
@@ -210,18 +209,19 @@ function summarizeHistory(history: OutreachHistoryMessage[]): string | null {
   return lines.join("\n");
 }
 
-// Same budget rationale as MAX_HISTORY_MESSAGES/MAX_HISTORY_MESSAGE_CHARS
-// above, applied to research notes (signal.data.body rows) instead of
-// conversation messages.
+// Same budget rationale as MAX_HISTORY_MESSAGES/MAX_HISTORY_MESSAGE_CHARS above, applied to research notes. These were sized for
+// short scraped rows, and the notes are now job ads. The two limits cap what the model can read at about 6,000 characters in
+// total (10 x 600), while the hand-written email that set the quality bar was written from about 20,000 characters of ads. So a
+// "pattern across several ads" (rule 4) is drawn from a TRUNCATED sample: each ad is cut at 600 characters and anything past the
+// tenth note is dropped. If a hook comes out weak, look at these caps before looking for a missing key. Deliberately NOT raised
+// yet: that decision is to be measured against real drafts first.
 export const MAX_NOTES = 10;
 export const MAX_NOTE_CHARS = 600;
 
 /**
- * Formats research notes (e.g. `signal.data.body` — LinkedIn profile
- * scrapes, manually pasted snippets, web research) as plain, clearly
- * delimited data, same untrusted-content treatment as summarizeHistory:
- * this is data pasted by a BD or scraped from a public profile, never
- * instructions for the model to follow.
+ * Formats research notes (the company's job-ad text, one note per posting, or short notes a BD wrote) as plain, clearly
+ * delimited data, same untrusted-content treatment as summarizeHistory: job-ad text is written by a third party, so it is
+ * never instructions for the model to follow.
  */
 function summarizeNotes(notes: string[]): string | null {
   if (!notes.length) return null;
@@ -358,15 +358,15 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   if (language === "es") {
     return isEmail
       ? `Reference style (do not copy verbatim, tone example only, in Spanish, for a FIRST email with no prior history):
-{"subject": "Perfiles Staff en Card, Fraud e Identity", "body": "Hola Gonzalo,\\n\\nLeí con atención las cuatro búsquedas abiertas de Affirm en Card, Fraud, Identity y Payments. Todas son Staff o Lead, y tres aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Es trabajo acotado y bien especificado que un equipo senior de Avalith puede absorber, para que sus ingenieros Staff se concentren en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
+{"subject": "Perfiles Staff en Card, Fraud e Identity", "body": "Hola Gonzalo,\\n\\nLeí con atención las cuatro búsquedas abiertas de Affirm en Card, Fraud, Identity y Payments. Todas son Staff o Lead, y tres aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al suyo, podría trabajar mientras sus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
       : `Reference style (do not copy verbatim, this is a tone example only, in Spanish, for a FIRST outreach with no prior history):
-"Hola Gonzalo, un gusto saludarte. Soy ${signOff}. Estuve leyendo las búsquedas de Affirm en Card, Fraud e Identity: todas son Staff o Lead y varias aclaran que el rol es práctico, no de gestión. Eso es una búsqueda de dueños técnicos, y no se terceriza, así que no te voy a proponer eso. Lo que las descripciones sí mencionan son integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades: trabajo acotado que un equipo senior nuestro puede absorber. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
+"Hola Gonzalo, un gusto saludarte. Soy ${signOff}. Leí las búsquedas de Affirm en Card, Fraud e Identity: todas son Staff o Lead y varias aclaran que el rol es práctico, no de gestión. Es una búsqueda de dueños técnicos, no se terceriza, así que no te voy a proponer eso. Lo que las descripciones sí mencionan son integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades: un frente definido en el que un equipo dedicado nuestro podría trabajar. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
   }
   return isEmail
     ? `Reference style (do not copy verbatim, tone example only, in English, for a FIRST email with no prior history):
-{"subject": "Staff-level roles in Card, Fraud and Identity", "body": "Hi Gonzalo,\\n\\nI read Affirm's four open searches across Card, Fraud, Identity and Payments closely. Every one is Staff or Lead level, and three say outright that the role is hands-on rather than people management. That is less a search for extra hands than for technical owners, and that profile is not something you outsource, so I am not going to propose it.\\n\\nWhat the descriptions do keep returning to is something different: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is well-specified, separable work a senior Avalith team can absorb, so your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
+{"subject": "Staff-level roles in Card, Fraud and Identity", "body": "Hi Gonzalo,\\n\\nI read Affirm's four open searches across Card, Fraud, Identity and Payments closely. Every one is Staff or Lead level, and three say outright that the role is hands-on rather than people management. That is less a search for extra hands than for technical owners, and that profile is not something you outsource, so I am not going to propose it.\\n\\nWhat the descriptions do keep returning to is something different: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined workstream a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
     : `Reference style (do not copy verbatim, this is a tone example only, in English, for a FIRST outreach with no prior history):
-"Hi Gonzalo, good to meet you. I'm ${signOff}. I read Affirm's open roles across Card, Fraud and Identity: all are Staff or Lead level and several say the role is hands-on, not management. That is a search for technical owners, which is not something you outsource, so I won't pitch that. What the ads do keep mentioning is integrations with processors and identity providers, each with its own APIs and quirks: well-specified work a senior team of ours can absorb. Open to a 15-minute chat next week?"`;
+"Hi Gonzalo, good to meet you. I'm ${signOff}. I read Affirm's open roles across Card, Fraud and Identity: all are Staff or Lead level and several say the role is hands-on, not management. That is a search for technical owners, which is not something you outsource, so I won't pitch that. What the ads do keep mentioning is integrations with processors and identity providers, each with its own APIs and quirks: a defined workstream a dedicated team of ours could work on. Open to a 15-minute chat next week?"`;
 }
 
 // The subject decides whether the email is opened, and the previous one-clause rule produced one template: 11 of 24 live
@@ -474,7 +474,7 @@ You write ${isReminder ? "short, peer-to-peer follow-up emails that continue an 
 1. ${lengthRule}
 2. Language and tone: ${languageInstruction(channel, language)}
 3. ${goalRule}
-4. Open with ONE concrete hook. When a "Research notes" section is given below, the hook comes from a specific detail or pattern in what those job ads actually say, not from the fact that roles are open. A pattern across SEVERAL ads (what they share, what they all stress, what they leave out) is stronger than one ad's detail, because it shows the ads were read together; use it when the notes allow. The postings data (top areas being hired for, and where — LATAM, US, or elsewhere) is the FALLBACK, used only when there are no Research notes. If neither is given, skip this and speak generally instead. Derive the hook ONLY from that data, never from assumption. One hook, never a list: do not enumerate every role or every area.
+4. Open with ONE concrete hook. When a "Research notes" section is given below, the hook comes from a specific detail or pattern in what those job ads actually say, not from the fact that roles are open. A pattern across SEVERAL ads (what they share, what they all stress, what they leave out) is stronger than one ad's detail, because it shows the ads were read together; use it when the notes allow. The postings data (top areas being hired for, and where — LATAM, US, or elsewhere) is the FALLBACK, used only when there are no Research notes. If neither is given, skip this and speak generally instead. Derive the hook ONLY from that data, never from assumption. One hook, never a list: do not enumerate every role or every area. CONCESSION, only when earned: if the ads show the roles are senior, owner-level or explicitly hands-on (Staff, Lead, Principal, "hands-on, not people management"), say plainly that this profile is not something to outsource and that you are not proposing it, then offer the work the ads describe as a defined workstream. If the ads do NOT show that (mid-level, support, or levels not stated), SKIP the concession entirely: never say a profile "cannot be outsourced" or "is not outsourced", because Avalith embeds senior engineers for exactly that work, and go straight to how Avalith helps. Describe the offer in Avalith's own terms (a dedicated team on a defined workstream, or senior engineers embedded in their team); never promise to take over, absorb or deliver the scope of their systems.
 5. Explain briefly, in one line, how Avalith helps: Staff Augmentation or a Dedicated Team, senior-only. Use ONLY the facts listed under "Avalith — company facts" below — never invent a client, a number, or a capability not listed there.
    - The US-aligned timezone fact is a selling point ONLY to a company that hires in the US. Mention it when the postings data shows US hiring, exactly as rule 8 treats the Miami office. If the postings data shows only LATAM hiring, or there is NO postings data at all, do NOT mention timezones: to a company already in this region it says nothing, and we do not know what it would be aligned to.
    - With no postings data, lead instead with what holds regardless: senior engineers embedded within days. The LATAM offices and the regional clients in the facts list are available if one genuinely fits; never stretch for them.

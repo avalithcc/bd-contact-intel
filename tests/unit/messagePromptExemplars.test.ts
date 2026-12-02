@@ -36,19 +36,21 @@ for (const language of ["es", "en"] as const) {
       }
     });
 
-    // Mutation: swapping the exemplar for a real prospect, or dropping the Affirm anchor.
-    test(`the ${language} ${channel} exemplar stays anchored on Affirm and names no real prospect`, () => {
-      const { text } = exemplar(language, channel, false);
-      assert.match(text, /Affirm/);
-      for (const real of ["Getnet", "Flybondi", "Mercado Libre", "Nubank", "Globant"]) {
-        assert.ok(!text.includes(real), `exemplar names ${real}`);
-      }
+    // Mutation: dropping the Affirm anchor from an exemplar. Deliberately not a deny list of real companies: a hand-picked
+    // list is a stale snapshot, and a data-driven one would couple this suite to the database.
+    test(`the ${language} ${channel} exemplar is anchored on Affirm`, () => {
+      assert.match(exemplar(language, channel, false).text, /Affirm/);
     });
 
     // Mutation: reverting to the saw-your-roles / we-do-X template with no concession.
     test(`the ${language} ${channel} exemplar carries the concession, not the old template`, () => {
       const { text } = exemplar(language, channel, false);
-      assert.match(text, language === "es" ? /no se terceriza|no (te )?voy a proponer/ : /not something you outsource/);
+      // Both halves of the concession: the not-outsourceable claim AND the refusal to pitch it.
+      const [claim, refusal] = language === "es" ? [/no se terceriza/, /no (te )?voy a proponer/] : [/not something you outsource/, /(not going to|won't) (propose|pitch) it|won't pitch that/];
+      assert.match(text, claim);
+      assert.match(text, refusal);
+      assert.ok(!/absorb|puede absorber/i.test(text), "the offer must not promise to absorb their scope");
+      assert.match(text, language === "es" ? /equipo dedicado/ : /dedicated (Avalith )?team/);
       assert.ok(!/capacidad extra|extra capacity|mientras se cubren|while those roles get filled/i.test(text), "old template phrasing came back");
     });
 
@@ -60,16 +62,18 @@ for (const language of ["es", "en"] as const) {
 }
 
 // Mutation: a Spanish closing ask that is not conditional or loses its opening mark (the lesson in referenceStyleFor).
-test("the Spanish exemplars keep the conditional with its opening question mark", () => {
-  for (const channel of ["email", "linkedin"] as const) {
-    assert.match(exemplar("es", channel, true).text, /¿Tendrías 15 minutos/);
+test("every Spanish exemplar variant keeps the conditional with its opening question mark", () => {
+  for (const [channel, signatureFollows] of [["email", true], ["email", false], ["linkedin", false]] as const) {
+    assert.match(exemplar("es", channel, signatureFollows).text, /¿Tendrías 15 minutos/);
   }
 });
 
-// Mutation: a hardcoded sign-off in the exemplar (every BD signed as the owner), or a sign-off under a signature.
-test("with a signature following, no email exemplar ends in a sign-off", () => {
+// Mutation: a sign-off left on the exemplar while a signature follows (every BD's draft signed as the owner).
+test("with a signature following, no email exemplar contains the sender's sign-off and each ends at the closing ask", () => {
   for (const language of ["es", "en"] as const) {
-    assert.match(exemplar(language, "email", true).text, /\?$/);
+    const { text } = exemplar(language, "email", true);
+    assert.ok(!text.includes("Cristian Civita"), "sign-off name leaked into the exemplar");
+    assert.match(text, /\?$/);
   }
 });
 
@@ -111,4 +115,18 @@ test("the subject rule draws the fragment from the research notes as well", () =
   // The owner's other decisions in that rule are untouched.
   assert.match(system, /NOUN FRAGMENT/);
   assert.match(system, /NEVER name Avalith/);
+});
+
+// Mutation: dropping the condition from the rules, so the concession is made for every company because the four exemplars show it.
+test("rule 4 makes the concession conditional and names the skip case", () => {
+  const rule4 = render({}).system.split("\n").find((l) => l.startsWith("4. "))!;
+  assert.match(rule4, /CONCESSION, only when earned: if the ads show the roles are senior, owner-level or explicitly hands-on/);
+  assert.match(rule4, /If the ads do NOT show that \(mid-level, support, or levels not stated\), SKIP the concession entirely/);
+  assert.match(rule4, /never say a profile "cannot be outsourced"/);
+});
+
+// Mutation: letting the offer promise to take over the prospect's systems' scope.
+test("rule 4 bans promising to absorb the scope of their systems", () => {
+  const rule4 = render({}).system.split("\n").find((l) => l.startsWith("4. "))!;
+  assert.match(rule4, /never promise to take over, absorb or deliver the scope of their systems/);
 });
