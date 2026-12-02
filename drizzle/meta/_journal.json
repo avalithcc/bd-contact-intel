@@ -526,6 +526,13 @@
       "when": 1795897200000,
       "tag": "0074_tender_pliego_attempt",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796235417373,
+      "tag": "0075_job_posting_description",
+      "breakpoints": true
     }
   ]
 }
