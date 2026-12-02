@@ -10,16 +10,22 @@ import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { OutreachMessageCompany } from "@/lib/outreach/messagePrompt";
 
 /**
- * Drafts per BD per Argentina day, and the dedicated Sequence's own send cap. Raised 5 -> 8 by the owner on
- * 2026-11-19, to match the 8 his four hand-made Sequences already send at - DAILY_SEND_CAP_WARN_ABOVE, the top of
- * the range the product considers comfortable.
+ * Drafts per BD per Argentina day. Lowered 8 -> 4 by the owner on 2026-12-02: fewer drafts, each one carrying real research.
+ * One hand-written researched email meant reading about 20,000 characters of job ads, and the generator now receives the ads'
+ * own text, so the upside of generating fewer is that each draft can be grounded in what the ads say.
  *
- * Generating fewer than the Sequence can send is a bottleneck with no upside: the queue drains at the slower of
- * the two, so the gap only delays work the owner has already approved. Keeping ONE constant for both is what
- * stops them drifting apart again - the automatic Sequence was about to be created at 5 while every other one
- * sent 8, which nobody would have noticed until a week of half-speed output.
+ * This is DELIBERATELY smaller than the Sequence's send cap below. It used to be one constant for both, on the argument that
+ * generating fewer than the Sequence can send is a bottleneck that drifts silently; that argument no longer holds, because the
+ * smaller number is now the point. The two are separate constants and a test pins that they differ on purpose.
  */
-export const AUTO_PROSPECTING_DAILY_CAP = 8;
+export const AUTO_PROSPECTING_DAILY_CAP = 4;
+
+/**
+ * The dedicated Sequence's own daily send cap. Stays 8 (the owner's hand-made Sequences send at 8, DAILY_SEND_CAP_WARN_ABOVE).
+ * It is the ceiling of what the Sequence may send, not what the discovery path generates: drafts are capped by
+ * AUTO_PROSPECTING_DAILY_CAP, so the Sequence is expected to sit under this.
+ */
+export const AUTO_SEQUENCE_DAILY_SEND_CAP = 8;
 
 /**
  * Owner's number, 2026-11-19: 90 days before this path writes to someone again.

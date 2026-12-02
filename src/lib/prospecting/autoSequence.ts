@@ -3,15 +3,15 @@
  * which messages came from a discovery and which a BD wrote by hand.
  *
  * Created through `createSequenceRow` (the same path the "Nueva secuencia" screen uses), so the mailbox, cap validation and schedule
- * are Sequences' own: the BD's single connected `email_account`, the default schedule, and the same daily send cap the discovery path
- * uses for drafts (AUTO_PROSPECTING_DAILY_CAP). Found by owner + name prefix, so renaming the BD never creates a second one.
+ * are Sequences' own: the BD's single connected `email_account`, the default schedule, and its own daily send cap
+ * (AUTO_SEQUENCE_DAILY_SEND_CAP, 8 - deliberately above the 4 drafts a day the discovery path generates). Found by owner + name prefix, so renaming the BD never creates a second one.
  */
 import { sql } from "drizzle-orm";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { emailAccount } from "@/db/schema";
 import { createSequenceRow } from "@/lib/sequences/rosterQueries";
-import { AUTO_PROSPECTING_DAILY_CAP } from "@/lib/prospecting/plan";
+import { AUTO_SEQUENCE_DAILY_SEND_CAP } from "@/lib/prospecting/plan";
 import { AUTO_SEQUENCE_PREFIX, autoSequenceName } from "@/lib/prospecting/autoSequenceName";
 
 
@@ -29,7 +29,7 @@ export async function ensureAutoSequence(tx: Tx, bdId: string, bdName: string): 
   if (existing) return existing.id;
   const [account] = await tx.select({ id: emailAccount.id }).from(emailAccount).where(and(eq(emailAccount.bdId, bdId), eq(emailAccount.status, "connected")));
   if (!account) return null;
-  const created = await createSequenceRow(bdId, { name: autoSequenceName(bdName), emailAccountId: account.id, dailySendCap: AUTO_PROSPECTING_DAILY_CAP }, tx);
+  const created = await createSequenceRow(bdId, { name: autoSequenceName(bdName), emailAccountId: account.id, dailySendCap: AUTO_SEQUENCE_DAILY_SEND_CAP }, tx);
   if (!created.ok) throw new Error(`auto sequence for ${bdId} could not be created: ${created.error}`);
   return created.sequenceId;
 }

@@ -2,7 +2,10 @@
  * Characterization test: pins, byte for byte, what buildOutreachMessagePrompt renders for the Spanish inputs the
  * live callers send (no `purpose`). The prompt is shared by five callers that generate the app's outreach
  * messages in production, and a regression there has no other test watching it. Goldens in
- * tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-12-01 for an intentional, owner-approved prompt
+ * tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-12-02 for an intentional, owner-approved change to the SYSTEM
+ * prompt only: the four exemplars now teach the researched shape and the 90-150 / 60-100 word lengths, rule 4 takes the hook from the
+ * research notes (postings data as fallback), rule 14 describes job-ad text, and the subject rule may draw on the notes. The five
+ * `prompt` assertions are unchanged. Previously re-captured on 2026-12-01 for an intentional, owner-approved prompt
  * change: the history block NAMES ITS OWN CHANNEL. It said "Prior LinkedIn conversation" for every caller, but two of
  * the three pass EMAIL (getRecentEmailHistory, used by the contact record and by Sequences since 2026-12-01) and only
  * /outreach passes LinkedIn messages. A step 2 reminder — whose job is to follow up on a specific email — was being

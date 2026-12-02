@@ -9,6 +9,7 @@ import {
   AUTO_PROSPECTING_COOLDOWN_DAYS,
   DRAFTABLE_EMAIL_STATUSES,
   AUTO_PROSPECTING_DAILY_CAP,
+  AUTO_SEQUENCE_DAILY_SEND_CAP,
   candidateFromRow,
   companyFactRefusal,
   planProspectRun,
@@ -330,18 +331,20 @@ describe("probable is enough to draft, never enough to send", () => {
   });
 });
 
-describe("the generation cap matches what the Sequence can send", () => {
-  it("is 8, the same cap the owner's hand-made Sequences send at", () => {
-    // The automatic Sequence was about to be created at 5 while every other one sent 8. Nobody would have noticed
-    // except as a week of half-speed output, so both halves are pinned: the number, and the fact that one constant
-    // feeds both the draft cap and the Sequence's send cap.
-    assert.equal(AUTO_PROSPECTING_DAILY_CAP, 8);
-    assert.equal(AUTO_PROSPECTING_DAILY_CAP, DAILY_SEND_CAP_WARN_ABOVE);
+describe("the draft cap is deliberately smaller than the Sequence's send cap", () => {
+  it("drafts 4 a day while the Sequence still sends up to 8, and the two are separate constants", () => {
+    // Lowered 8 -> 4 on 2026-12-02 so each draft can carry real research. Mutations caught: restoring 8; or pointing
+    // the Sequence's dailySendCap at the draft cap again, which would silently drop the send cap to 4.
+    assert.equal(AUTO_PROSPECTING_DAILY_CAP, 4);
+    assert.equal(AUTO_SEQUENCE_DAILY_SEND_CAP, 8);
+    assert.ok(AUTO_PROSPECTING_DAILY_CAP < AUTO_SEQUENCE_DAILY_SEND_CAP, "the smaller draft cap is intentional");
+    assert.equal(AUTO_SEQUENCE_DAILY_SEND_CAP, DAILY_SEND_CAP_WARN_ABOVE);
     const autoSeqSrc = readFileSync("src/lib/prospecting/autoSequence.ts", "utf8");
-    assert.match(autoSeqSrc, /dailySendCap:\s*AUTO_PROSPECTING_DAILY_CAP/);
+    assert.match(autoSeqSrc, /dailySendCap:\s*AUTO_SEQUENCE_DAILY_SEND_CAP/);
+    assert.ok(!/dailySendCap:\s*AUTO_PROSPECTING_DAILY_CAP/.test(autoSeqSrc));
   });
 
-  it("stays inside what the product accepts, so the Sequence can actually be created with it", () => {
-    assert.deepEqual(validateDailySendCap(AUTO_PROSPECTING_DAILY_CAP), { ok: true, value: 8, warn: false });
+  it("the send cap stays inside what the product accepts, so the Sequence can actually be created with it", () => {
+    assert.deepEqual(validateDailySendCap(AUTO_SEQUENCE_DAILY_SEND_CAP), { ok: true, value: 8, warn: false });
   });
 });
