@@ -97,6 +97,9 @@ export const LATAM_COUNTRY_NAMES: readonly string[] = [
 // LATAM_COUNTRY_NAMES, which also feeds isKnownCountryName and so the contact
 // form), "lima" in "Lima, OH".
 const LATAM_COUNTRY_NAME_RULES: MarketRules = { phrases: [...LATAM_COUNTRY_NAMES], tokens: [] };
+// The regional name itself ("LatAm", "Remote (CAN/LATAM)", "Latin America"). Tier 1 evidence like a country name, but kept out of
+// LATAM_COUNTRY_NAMES, which also feeds isKnownCountryName and the contact form. "latam" is a TOKEN: whole-word only.
+const LATAM_REGION_RULES: MarketRules = { phrases: ["latin america"], tokens: ["latam"] };
 const LATAM_COUNTRY_CODE_RULES: MarketRules = {
   phrases: [],
   tokens: [
@@ -406,7 +409,7 @@ function classifyPart(raw: string, original: string): MarketKey {
   const lowercaseTrailing = originalLast === originalLast.toLowerCase() && normalizeText(originalLast) === segments[segments.length - 1];
   const code = countryCode(raw.replace(LEADING_WORK_MODE, ""), segments, lowercaseTrailing); // "In-Office-Denver" is not a prefix
   const nameIsCity = usAnchorAfterFirst(segments);
-  if ((!nameIsCity && matchesRules(part, LATAM_COUNTRY_NAME_RULES)) || matchesRules(part, LATAM_COUNTRY_CODE_RULES)) return "latam";
+  if ((!nameIsCity && matchesRules(part, LATAM_COUNTRY_NAME_RULES)) || matchesRules(part, LATAM_COUNTRY_CODE_RULES) || matchesRules(part, LATAM_REGION_RULES)) return "latam";
   if (matchesRules(part, US_COUNTRY_RULES)) return "us";
   const ambiguousCode = !!code && Object.hasOwn(BARE_AMBIGUOUS_CODE_MARKET, code);
   if (code && !ambiguousCode) return "other";

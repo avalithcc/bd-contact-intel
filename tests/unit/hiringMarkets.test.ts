@@ -374,3 +374,22 @@ test("blank and null locations classify as other", () => {
   assert.equal(classifyMarket(null), "other");
   assert.equal(classifyMarket(""), "other");
 });
+
+// Mutation caught: removing LATAM_REGION_RULES (the five real production strings all filed other before it).
+test("the bare regional name classifies as latam, wherever it sits in the string", () => {
+  for (const location of ["LatAm", "LATAM", "latam", "Latin America", "LATAM, India", "Remote (CAN/LATAM)", "LatAm/LATAM"]) {
+    assert.equal(classifyMarket(location), "latam", location);
+  }
+});
+
+// Mutation caught: matching "latam" as a substring/phrase, or widening to "lat"/"am"/"latin" alone.
+test("the regional name is a whole word: lookalikes and other regions stay other", () => {
+  for (const location of ["Platamon, Greece", "Latvia", "Latin Quarter, Paris", "Remote - Europe", "Amsterdam", "Lat Krabang, Thailand"]) {
+    assert.equal(classifyMarket(location), "other", location);
+  }
+});
+
+// Mutation caught: placing the region rule below US evidence, which would let a US country mention win over a LATAM one (tier 1: LATAM beats US).
+test("a posting naming both the region and the US keeps the LATAM-first rule of tier 1", () => {
+  assert.equal(classifyMarket("United States / LATAM"), "latam");
+});
