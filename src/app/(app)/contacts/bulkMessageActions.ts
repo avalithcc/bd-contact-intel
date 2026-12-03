@@ -3,8 +3,8 @@
 /**
  * Bulk "Generar mensajes" (mockups/contacts.html `.bulk-bar`) — smallest
  * faithful version per owner decision: reuses the SAME per-person generator
- * `/contacts/[id]` already calls (messageActions.ts
- * generatePersonOutreachMessageAction), looped sequentially (never
+ * `/contacts/[id]` already calls (generatePersonMessage.ts
+ * generatePersonOutreachMessage), looped sequentially (never
  * Promise.all — one AI Gateway call at a time) over the selected ids,
  * capped at MAX_BULK_GENERATE_MESSAGES (src/lib/contacts/bulkMessages.ts;
  * flagged in the checklist as needing owner confirmation on the exact
@@ -25,7 +25,9 @@ import { capBulkGenerateMessageIds, MAX_BULK_GENERATE_MESSAGES } from "@/lib/con
 import { getContactIdsForFilters, getContactListRowsByIds } from "@/lib/contacts/listQueries";
 import { resolveBulkRoleVisibility } from "@/lib/contacts/bulkTargetIds";
 import { getDictionary } from "@/lib/i18n/server";
-import { generatePersonOutreachMessageAction } from "./messageActions";
+import { generatePersonOutreachMessage } from "@/lib/outreach/generatePersonMessage";
+import { fillCompanyPostingDescriptions, readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
+import { PREFILL_BUDGET_MS, prefillCompanies } from "@/lib/prospecting/prefill";
 import type { Locale } from "@/lib/i18n/locales";
 import type { GenerateOutreachMessageResult } from "@/app/(app)/outreach/actions";
 import type { ContactFilters } from "@/lib/contacts/viewFilters";
@@ -83,12 +85,18 @@ export async function bulkGenerateMessagesAction(
   const rows = ids.length ? await getContactListRowsByIds(ids, dict) : [];
   const rowById = new Map(rows.map((row) => [row.id, row]));
 
+  // Job-ad text is fetched ONCE for the batch, under one wall-clock budget, so the added network time does not scale with the number
+  // of contacts (a dead board re-fetches on every fill: negative results are not cached). The loop then reads stored text only.
+  const clock = () => Date.now();
+  const companyKeys = rows.map((r) => r.companyKey).filter((k): k is string => Boolean(k));
+  await prefillCompanies(companyKeys, (k) => fillCompanyPostingDescriptions(k), clock() + PREFILL_BUDGET_MS, clock);
+
   const results: BulkGenerateMessageResult[] = [];
   for (const personId of ids) {
     const row = rowById.get(personId);
     const name = row ? [row.firstName, row.lastName].filter(Boolean).join(" ") || personId : personId;
     // Sequential by design (owner decision) — never Promise.all here.
-    const result = await generatePersonOutreachMessageAction(personId, locale, null, new FormData());
+    const result = await generatePersonOutreachMessage(personId, locale, new FormData(), readStoredPostingDescriptions);
     results.push({ personId, name, result });
   }
 
