@@ -6,6 +6,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import { buildOutreachMessagePrompt } from "@/lib/outreach/messagePrompt";
 import { parseSubjectModelOutput } from "@/lib/outreach/emailOutputParsing";
+import { SUBJECT_MAX_CHARS } from "@/lib/outreach/subjectRules";
 import { runGenerateOutreachSubject, SUBJECT_DIFFERENT_RETRIES } from "@/lib/outreach/generateMessage";
 
 const base = {
@@ -47,12 +48,12 @@ describe("the subject-only prompt", () => {
   it("keeps the subject rule in both modes: the rule is the whole point of regenerating one", () => {
     const only = buildOutreachMessagePrompt({ ...base, subjectOnly: { existingBody: BODY } }).system;
     assert.ok(only.includes("vendor vocabulary"));
-    assert.ok(only.includes("never over 60"));
+    assert.ok(only.includes(`never over ${SUBJECT_MAX_CHARS}`));
   });
 });
 
 describe("the subject-only prompt when a subject is being replaced", () => {
-  const OLD = "Backend, Salesforce y pagos en LATAM y Madrid";
+  const OLD = "Avalith <-> Flybondi: Backend y pagos en LATAM";
   const withOld = () => buildOutreachMessagePrompt({ ...base, subjectOnly: { existingBody: BODY, rejectedSubjects: [OLD] } });
 
   it("states the rejected subject, framed as data", () => {
@@ -72,7 +73,7 @@ describe("the subject-only prompt when a subject is being replaced", () => {
   it("keeps every subject rule in the system prompt", () => {
     const plain = buildOutreachMessagePrompt({ ...base, subjectOnly: { existingBody: BODY } }).system;
     assert.equal(withOld().system, plain);
-    assert.ok(plain.includes("vendor vocabulary") && plain.includes("never over 60"));
+    assert.ok(plain.includes("vendor vocabulary") && plain.includes(`never over ${SUBJECT_MAX_CHARS}`));
   });
 
   it("is unchanged when there is no current subject", () => {
@@ -90,7 +91,7 @@ describe("the subject-only prompt when a subject is being replaced", () => {
 
   it("reaches the model through runGenerateOutreachSubject", async () => {
     const calls: { prompt?: string }[] = [];
-    const gen = (async (a: { prompt?: string }) => (calls.push(a), { text: '{"subject":"Equipo de ingenieria para Flybondi"}', finishReason: "stop" })) as unknown as Parameters<typeof runGenerateOutreachSubject>[1];
+    const gen = (async (a: { prompt?: string }) => (calls.push(a), { text: '{"subject":"Avalith <-> Flybondi: Equipo de ingeniería"}', finishReason: "stop" })) as unknown as Parameters<typeof runGenerateOutreachSubject>[1];
     await runGenerateOutreachSubject({ ...base, subjectOnly: { existingBody: BODY, rejectedSubjects: [OLD] } } as Parameters<typeof runGenerateOutreachSubject>[0], gen);
     assert.ok((calls[0]!.prompt ?? "").includes(OLD));
   });
@@ -98,7 +99,7 @@ describe("the subject-only prompt when a subject is being replaced", () => {
 
 describe("parseSubjectModelOutput", () => {
   it("reads the one-field reply", () => {
-    assert.equal(parseSubjectModelOutput('{"subject":"Flybondi suma equipo de ingenieria"}'), "Flybondi suma equipo de ingenieria");
+    assert.equal(parseSubjectModelOutput('{"subject":"Avalith <-> Flybondi: Equipo de ingeniería"}'), "Avalith <-> Flybondi: Equipo de ingeniería");
   });
 
   it("tolerates a code fence, like the two-field parser does", () => {
@@ -130,34 +131,34 @@ describe("runGenerateOutreachSubject", () => {
   const input = { ...base, subjectOnly: { existingBody: BODY } } as Parameters<typeof runGenerateOutreachSubject>[0];
 
   it("returns a subject that obeys the rule", async () => {
-    const r = await runGenerateOutreachSubject(input, fake(['{"subject":"Flybondi suma equipo de ingenieria"}']));
-    assert.deepEqual(r, { ok: true, subject: "Flybondi suma equipo de ingenieria" });
+    const r = await runGenerateOutreachSubject(input, fake(['{"subject":"Avalith <-> Flybondi: Equipo de ingeniería"}']));
+    assert.deepEqual(r, { ok: true, subject: "Avalith <-> Flybondi: Equipo de ingeniería" });
   });
 
   it("regenerates a subject that breaks the rule, and says what it broke", async () => {
     const calls: Call[] = [];
     const r = await runGenerateOutreachSubject(
       input,
-      fake(['{"subject":"Capacidad senior para tu equipo"}', '{"subject":"Flybondi suma equipo de ingenieria"}'], calls),
+      fake(['{"subject":"Capacidad senior para tu equipo"}', '{"subject":"Avalith <-> Flybondi: Equipo de ingeniería"}'], calls),
     );
-    assert.equal(r.ok && r.subject, "Flybondi suma equipo de ingenieria");
+    assert.equal(r.ok && r.subject, "Avalith <-> Flybondi: Equipo de ingeniería");
     assert.equal(calls.length, 2);
     assert.ok((calls[1]!.prompt ?? "").includes("REJECTED"));
   });
 
   describe("when the new subject repeats a rejected one", () => {
-    const OLD = "Backend, Salesforce y pagos en LATAM y Madrid";
+    const OLD = "Avalith <-> Flybondi: Backend y pagos en LATAM";
     const rin = { ...base, subjectOnly: { existingBody: BODY, rejectedSubjects: [OLD] } } as Parameters<typeof runGenerateOutreachSubject>[0];
 
     it("stops as soon as a different subject arrives", async () => {
       const calls: Call[] = [];
       const r = await runGenerateOutreachSubject(
         rin,
-        fake(['{"subject":"Salesforce, backend y pagos en Madrid y LATAM"}', '{"subject":"Equipo de ingenieria para Flybondi"}', '{"subject":"nunca"}'], calls),
+        fake(['{"subject":"Avalith <-> Flybondi: LATAM, backend y pagos"}', '{"subject":"Avalith <-> Flybondi: Equipo de ingeniería"}', '{"subject":"nunca"}'], calls),
       );
-      assert.deepEqual(r, { ok: true, subject: "Equipo de ingenieria para Flybondi" });
+      assert.deepEqual(r, { ok: true, subject: "Avalith <-> Flybondi: Equipo de ingeniería" });
       assert.equal(calls.length, 2);
-      assert.ok((calls[1]!.prompt ?? "").includes("Salesforce, backend y pagos en Madrid y LATAM"), "the repeat joins the rejected list");
+      assert.ok((calls[1]!.prompt ?? "").includes("Avalith <-> Flybondi: LATAM, backend y pagos"), "the repeat joins the rejected list");
       assert.ok((calls[1]!.prompt ?? "").includes(OLD));
     });
 
@@ -170,14 +171,14 @@ describe("runGenerateOutreachSubject", () => {
 
     it("lets the third attempt see both earlier ones", async () => {
       const calls: Call[] = [];
-      await runGenerateOutreachSubject(rin, fake(['{"subject":"Pagos, backend y Salesforce LATAM Madrid"}', '{"subject":"Madrid y LATAM: backend, pagos, Salesforce"}', '{"subject":"Equipo de ingenieria"}'], calls));
+      await runGenerateOutreachSubject(rin, fake(['{"subject":"Avalith <-> Flybondi: Pagos, backend y LATAM"}', '{"subject":"Avalith <-> Flybondi: LATAM: backend y pagos"}', '{"subject":"Avalith <-> Flybondi: Equipo de ingeniería"}'], calls));
       const last = calls[2]!.prompt ?? "";
-      assert.ok(last.includes(OLD) && last.includes("Pagos, backend y Salesforce LATAM Madrid") && last.includes("Madrid y LATAM: backend, pagos, Salesforce"));
+      assert.ok(last.includes(OLD) && last.includes("Avalith <-> Flybondi: Pagos, backend y LATAM") && last.includes("Avalith <-> Flybondi: LATAM: backend y pagos"));
     });
 
     it("does not loop on a first generation with nothing rejected", async () => {
       const calls: Call[] = [];
-      await runGenerateOutreachSubject(input, fake(['{"subject":"Flybondi suma equipo de ingenieria"}'], calls));
+      await runGenerateOutreachSubject(input, fake(['{"subject":"Avalith <-> Flybondi: Equipo de ingeniería"}'], calls));
       assert.equal(calls.length, 1);
     });
   });

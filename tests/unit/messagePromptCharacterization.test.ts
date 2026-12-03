@@ -15,6 +15,13 @@
  * LATAM y España"). The first draft of this very fix shipped that second contradiction and a review caught it.
  * The rule's shape example carries no count ("all of the open roles", not "all five"), because a digit in an
  * example is a fact the model can copy onto a company with three ads - the same lesson as the exemplars.
+ * Re-captured AGAIN on 2026-12-03, same day, for a second intentional, owner-approved change to the SYSTEM prompt
+ * only: the email subject is now "Avalith <-> {their company}: {topic}" in both languages. It REVERSES two of his earlier calls, the
+ * 2026-11-17 noun fragment and "NEVER name Avalith in the subject", and he made it knowing that. Rule 12's subject section
+ * states the mandatory header, the 30-character topic limit and "Avalith must not appear anywhere after the header", and the
+ * Spanish exemplar's subject carries the header; the old shape examples were replaced. Only those lines moved
+ * (verified per fixture: the three email goldens differ in nothing else; the two LinkedIn goldens have no subject and are
+ * byte-identical, and every `prompt` is unchanged). The shape is also ENFORCED, not just requested: src/lib/outreach/subjectRules.ts.
  * Previously re-captured on 2026-12-02 for an intentional, owner-approved change to the SYSTEM
  * prompt only: the four exemplars now teach the researched shape and the 90-150 / 60-100 word lengths, rule 4 takes the hook from the
  * research notes (postings data as fallback), rule 14 describes job-ad text, and the subject rule may draw on the notes. The five

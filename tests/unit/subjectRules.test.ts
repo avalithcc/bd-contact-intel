@@ -7,7 +7,20 @@
  */
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { SUBJECT_MAX_CHARS, describeViolations, validateSubject } from "@/lib/outreach/subjectRules";
+import {
+  SUBJECT_HEADER_PREFIX,
+  SUBJECT_MAX_CHARS,
+  SUBJECT_NO_HEADER_MAX_CHARS,
+  SUBJECT_TOPIC_MAX_CHARS,
+  buildSubjectHeader,
+  describeViolations,
+  reminderSubject,
+  validateSubject,
+} from "@/lib/outreach/subjectRules";
+
+/** A subject built the way the producer builds one: the real header builder plus a topic, never a hand-typed prefix. */
+const subjectFor = (company: string, topic: string) => `${buildSubjectHeader(company)}${topic}`;
+const kinds = (subject: string, opts: Parameters<typeof validateSubject>[1] = {}) => validateSubject(subject, opts).map((v) => v.kind);
 
 /** Verbatim from `sequence_draft.subject`, most recent first. */
 const SHIPPED_AND_SHOULD_NOT_HAVE = [
@@ -47,16 +60,18 @@ describe("validateSubject, against subjects that actually shipped", () => {
     assert.equal(pair.length, 0, "the exact phrase already covers it");
   });
 
-  it("rejects the 72-character subject that passed the 150-char safety cap", () => {
-    const subject = "Ingeniería en Flybondi, una pregunta rápida para ayudarte en tus equipos";
-    assert.equal(subject.length, 72);
-    const violations = validateSubject(subject);
+  it("rejects a subject over the whole-line ceiling", () => {
+    // 72 was the ceiling's value when this was a 60 -> 72 incident; the line below is one past the CURRENT ceiling.
+    const subject = subjectFor("Flybondi", "a".repeat(SUBJECT_MAX_CHARS));
+    const violations = validateSubject(subject, { companyName: "Flybondi" });
     assert.ok(violations.some((v) => v.kind === "too_long" && v.max === SUBJECT_MAX_CHARS));
   });
 
-  it("rejects selling to ourselves", () => {
-    const violations = validateSubject("Capacidad de ingeniería senior para Avalith");
-    assert.ok(violations.some((v) => v.kind === "names_avalith"));
+  it("rejects selling to ourselves: Avalith as the recipient is both a wrong company and Avalith outside the header", () => {
+    const k = kinds("Avalith <-> Avalith: Backend en Card", { companyName: "Affirm" });
+    assert.ok(k.includes("wrong_company"), k.join());
+    assert.ok(k.includes("avalith_outside_header"), k.join());
+    assert.ok(kinds("Capacidad de ingeniería senior para Avalith", { companyName: "Affirm" }).includes("avalith_outside_header"));
   });
 
   it("rejects a subject that names the sender", () => {
@@ -65,54 +80,166 @@ describe("validateSubject, against subjects that actually shipped", () => {
   });
 
   it("ignores a sender whose first name is too short to match safely", () => {
-    const violations = validateSubject("Backend en Card y Fraud, sin pisar a RRHH", { senderName: "Al Smith" });
+    const violations = validateSubject(subjectFor("Affirm", "Backend en Card y Fraud"), { senderName: "Al Smith", companyName: "Affirm" });
     assert.deepEqual(violations, []);
   });
 });
 
 describe("validateSubject, against subjects the rule wants", () => {
-  // The shape examples from SUBJECT_RULE itself: if the validator rejected these, the prompt and the check disagree.
   const GOOD = [
-    "Affirm suma backend en Card y Fraud",
-    "Backend en Card y Fraud, sin pisar a RRHH",
-    "Los roles de Identity y Payments: otra vía",
-    "Reforzar ingeniería sin sumar a RRHH",
-  ];
-  for (const subject of GOOD) {
-    it(`accepts: ${subject}`, () => {
-      assert.deepEqual(validateSubject(subject), [], `wrongly rejected: ${subject}`);
+    // The subject the owner actually sent and approved.
+    ["Tecnosoftware", "Apoyo en los equipos IT"],
+    ["Affirm", "Backend en Card y Fraud"],
+    ["Affirm", "Identity y Payments"],
+    ["Affirm", "Reforzar ingeniería a tiempo"],
+  ] as Array<[string, string]>;
+  for (const [company, topic] of GOOD) {
+    it(`accepts: ${company}: ${topic}`, () => {
+      assert.deepEqual(validateSubject(subjectFor(company, topic), { companyName: company }), [], "wrongly rejected");
     });
   }
 
   it("is accent-insensitive, so the unaccented spelling is judged the same", () => {
-    assert.deepEqual(validateSubject("Capacidad senior de ingenieria para tu equipo").length > 0, true);
-    assert.deepEqual(validateSubject("Reforzar ingenieria sin sumar a RRHH"), []);
+    assert.deepEqual(validateSubject(subjectFor("Affirm", "Capacidad senior de ingenieria"), { companyName: "Affirm" }).length > 0, true);
+    assert.deepEqual(validateSubject(subjectFor("Affirm", "Reforzar ingenieria a tiempo"), { companyName: "Affirm" }), []);
   });
 
   it("accepts a subject exactly at the ceiling and rejects one character more", () => {
-    const atLimit = "a".repeat(SUBJECT_MAX_CHARS);
-    assert.deepEqual(validateSubject(atLimit), []);
-    assert.ok(validateSubject("a".repeat(SUBJECT_MAX_CHARS + 1)).some((v) => v.kind === "too_long"));
+    // A 31-character company is the measured worst case; its header is 12 + 31 + 2 = 45, so a 27-character topic lands on 72.
+    const company = "Tecnosoftware".padEnd(31, "x");
+    const atLimit = subjectFor(company, "a".repeat(SUBJECT_MAX_CHARS - 45));
+    assert.equal(atLimit.length, SUBJECT_MAX_CHARS);
+    assert.deepEqual(validateSubject(atLimit, { companyName: company }), []);
+    const over = validateSubject(`${atLimit}a`, { companyName: company });
+    assert.deepEqual(over.map((v) => v.kind), ["too_long"], "28 characters of topic is under the topic limit, so only the ceiling fires");
+  });
+
+  it("accepts a topic exactly at the topic limit and rejects one character more", () => {
+    const atLimit = subjectFor("Affirm", "a".repeat(SUBJECT_TOPIC_MAX_CHARS));
+    assert.deepEqual(validateSubject(atLimit, { companyName: "Affirm" }), []);
+    const over = validateSubject(`${atLimit}a`, { companyName: "Affirm" });
+    assert.deepEqual(over, [{ kind: "topic_too_long", length: SUBJECT_TOPIC_MAX_CHARS + 1, max: SUBJECT_TOPIC_MAX_CHARS }]);
+  });
+});
+
+describe("the header shape", () => {
+  const opts = { companyName: "Affirm" };
+
+  it("the header builder is the prefix, the trimmed company and a colon-space", () => {
+    assert.equal(buildSubjectHeader("  Tecnosoftware "), `${SUBJECT_HEADER_PREFIX}Tecnosoftware: `);
+    assert.equal(SUBJECT_HEADER_PREFIX, "Avalith <-> ");
+  });
+
+  it("rejects a subject that does not start with the header, naming the shape in the retry", () => {
+    for (const bad of ["Backend en Card y Fraud", "avalith <-> Affirm: Backend", "Avalith <->Affirm: Backend", "Hola Avalith <-> Affirm: Backend"]) {
+      const v = validateSubject(bad, opts);
+      assert.ok(v.some((x) => x.kind === "wrong_shape" && x.detail === "prefix"), `not caught: ${bad}`);
+    }
+    assert.match(describeViolations(validateSubject("Backend en Card", opts)), /Avalith <-> /);
+  });
+
+  it("rejects a header with no ': ' after the company", () => {
+    for (const bad of ["Avalith <-> Affirm Backend en Card", "Avalith <-> Affirm:Backend en Card", "Avalith <-> Affirm - Backend"]) {
+      assert.ok(validateSubject(bad, opts).some((x) => x.kind === "wrong_shape" && x.detail === "separator"), `not caught: ${bad}`);
+    }
+  });
+
+  it("rejects an empty company segment or an empty topic", () => {
+    assert.ok(validateSubject("Avalith <-> : Backend en Card", opts).some((x) => x.kind === "wrong_shape" && x.detail === "empty_company"));
+    assert.ok(validateSubject("Avalith <->  : Backend en Card", opts).some((x) => x.kind === "wrong_shape" && x.detail === "empty_company"));
+    assert.ok(validateSubject("Avalith <-> Affirm: ", opts).some((x) => x.kind === "wrong_shape" && x.detail === "empty_topic"));
+    assert.ok(validateSubject("Avalith <-> Affirm:   ", opts).some((x) => x.kind === "wrong_shape" && x.detail === "empty_topic"));
+  });
+
+});
+
+describe("wrong_company: the segment after the header must be the recipient's company", () => {
+  it("rejects a header naming another company, and names the expected one in the retry", () => {
+    const v = validateSubject(subjectFor("Nubank", "Backend en Card"), { companyName: "Affirm" });
+    assert.ok(v.some((x) => x.kind === "wrong_company" && x.company === "Affirm"));
+    assert.match(describeViolations(v), /Affirm/);
+  });
+
+  it("accepts a partial match on any word of 3+ letters, accent- and case-insensitive", () => {
+    for (const [segment, company] of [
+      ["Banco Galicia", "Galicia S.A."],
+      ["Tecnosoftware", "TECNOSOFTWARE"],
+      ["Telefónica", "Telefonica Argentina"],
+    ] as const) {
+      assert.ok(!kinds(subjectFor(segment, "Backend en Card"), { companyName: company }).includes("wrong_company"), `${segment} vs ${company}`);
+    }
+  });
+
+  it("does not let a 2-letter word be the shared token", () => {
+    assert.ok(kinds(subjectFor("Banco de Chile", "Backend en Card"), { companyName: "Banco do Brasil" }).includes("wrong_company") === false, "banco is shared");
+    assert.ok(kinds(subjectFor("De Nube", "Backend en Card"), { companyName: "De Fuego" }).includes("wrong_company"), "'de' alone must not match");
+  });
+
+  it("compares a name with no 3-letter word as a whole rather than rejecting everything", () => {
+    assert.deepEqual(kinds(subjectFor("3M", "Backend en Card"), { companyName: "3M" }), []);
+    assert.ok(kinds(subjectFor("Affirm", "Backend en Card"), { companyName: "3M" }).includes("wrong_company"));
+  });
+});
+
+describe("avalith_outside_header: Avalith appears only in the header", () => {
+  const opts = { companyName: "Affirm" };
+  it("rejects Avalith in the topic, in any case, accented or not", () => {
+    for (const topic of ["Avalith para tu equipo", "Equipo de AVALITH", "Con avalith"]) {
+      assert.ok(kinds(subjectFor("Affirm", topic), opts).includes("avalith_outside_header"), topic);
+    }
+  });
+  it("rejects Avalith in the company segment", () => {
+    assert.ok(kinds("Avalith <-> Affirm y Avalith: Backend", opts).includes("avalith_outside_header"));
+  });
+  it("does not fire on the mandatory header itself", () => {
+    assert.ok(!kinds(subjectFor("Affirm", "Backend en Card"), opts).includes("avalith_outside_header"));
+  });
+  it("describes itself in the retry", () => {
+    assert.match(describeViolations([{ kind: "avalith_outside_header" }]), /Avalith may appear only in the leading/);
+  });
+});
+
+describe("content checks read the topic, not the header", () => {
+  it('a company literally named "X Services" does not trip the "services" ban, but a topic that says it does', () => {
+    assert.deepEqual(validateSubject(subjectFor("Acme Services", "Backend en Card"), { companyName: "Acme Services" }), []);
+    const v = validateSubject(subjectFor("Acme Services", "Services para tu equipo"), { companyName: "Acme Services" });
+    assert.ok(v.some((x) => x.kind === "banned_phrase" && x.term === "services"));
+  });
+  it("a company whose name is the sender's first name does not name the sender", () => {
+    assert.deepEqual(validateSubject(subjectFor("Cristian Foods", "Backend en Card"), { companyName: "Cristian Foods", senderName: "Cristian Civita" }), []);
+  });
+  it("a question mark in the company segment is not the topic asking a question", () => {
+    assert.ok(!kinds("Avalith <-> Qué? Co: Backend en Card", { companyName: "Qué Co" }).includes("asks_a_question"));
+  });
+  it("the company_headline check runs against the topic", () => {
+    const v = validateSubject(subjectFor("Tecnosoftware", "Tecnosoftware abre backend"), { companyName: "Tecnosoftware" });
+    assert.ok(v.some((x) => x.kind === "company_headline"));
+    assert.deepEqual(validateSubject(subjectFor("Tecnosoftware", "Backend en LATAM"), { companyName: "Tecnosoftware" }), []);
   });
 });
 
 describe("describeViolations", () => {
   it("names every broken rule, so a retry is told what to fix rather than asked again blindly", () => {
-    const text = describeViolations(validateSubject("Capacidad de ingeniería senior para Avalith"));
+    const text = describeViolations(validateSubject("Capacidad de ingeniería senior para Avalith", { companyName: "Affirm" }));
     assert.ok(text.includes("capacidad"), text);
     assert.ok(text.includes("Avalith"), text);
+    assert.ok(text.includes("Avalith <-> "), "the shape is spelled out so the retry knows the target");
   });
 });
 
 describe("reminderSubject", () => {
-  it("prefixes a bare subject and is idempotent across reply prefixes", async () => {
-    const { reminderSubject } = await import("@/lib/outreach/subjectRules");
+  it("prefixes a bare subject and is idempotent across reply prefixes", () => {
     assert.equal(reminderSubject("Ingenieria para tu equipo"), "Re: Ingenieria para tu equipo");
     for (const s of ["Re: X", "RE: X", "re: X", "Re:X", "RE:X", "re:X", "  Re: X  "]) assert.equal(reminderSubject(s), s.trim().replace(/^re:\s*/i, "Re: "), s);
     assert.equal(reminderSubject(reminderSubject("X")), "Re: X");
   });
-  it("never truncates the inherited text", async () => {
-    const { reminderSubject } = await import("@/lib/outreach/subjectRules");
+  it("keeps the header intact and is idempotent on it", () => {
+    const step1 = subjectFor("Tecnosoftware", "Apoyo en los equipos IT");
+    assert.equal(reminderSubject(step1), "Re: Avalith <-> Tecnosoftware: Apoyo en los equipos IT");
+    assert.equal(reminderSubject(reminderSubject(step1)), reminderSubject(step1));
+    assert.equal(reminderSubject("Re: Avalith <-> X: topic"), "Re: Avalith <-> X: topic");
+  });
+  it("never truncates the inherited text", () => {
     const long = "a".repeat(SUBJECT_MAX_CHARS);
     assert.equal(reminderSubject(long), `Re: ${long}`);
   });
@@ -129,44 +256,91 @@ describe("reminderSubject", () => {
  * company name followed by punctuation or a connector is left alone, because neither makes the company act. Only a
  * BARE word after the name turns the line into a headline.
  */
-describe("a subject may not read as a headline about the recipient", () => {
+describe("a topic may not read as a headline about the recipient", () => {
   it("rejects the company as the subject of a verb, naming it in the reason so the retry can fix it", () => {
-    for (const [subject, company] of [
-      ["Getnet abre backend y Salesforce en LATAM y España", "Getnet"],
-      ["Affirm suma backend en Card y Fraud", "Affirm"],
+    for (const [topic, company] of [
+      ["Getnet abre backend y Salesforce", "Getnet"],
+      ["Affirm suma backend en Card", "Affirm"],
     ] as const) {
-      const v = validateSubject(subject, { companyName: company });
-      assert.ok(v.some((x) => x.kind === "company_headline"), `not caught: ${subject}`);
+      const v = validateSubject(subjectFor(company, topic), { companyName: company });
+      assert.ok(v.some((x) => x.kind === "company_headline"), `not caught: ${topic}`);
       assert.match(describeViolations(v), new RegExp(company), "the retry prompt must name the company it tripped on");
     }
   });
 
   it("leaves a named company alone when it does not act: a colon or a connector is not a headline", () => {
-    // Both exist in production today. A check that rejected these would be worse than the problem it fixes.
-    for (const [subject, company] of [
-      ["Flybondi: una pregunta sobre ingeniería", "Flybondi"],
-      ["Plataforma 10 y el equipo de ingeniería", "Plataforma 10"],
-      ["Backend y Salesforce en LATAM y España", "Getnet"],
+    for (const [topic, company] of [
+      ["Flybondi: ingeniería", "Flybondi"],
+      ["Plataforma 10 y el equipo", "Plataforma 10"],
+      ["Backend y Salesforce en LATAM", "Getnet"],
     ] as const) {
-      assert.deepEqual(validateSubject(subject, { companyName: company }), [], `wrongly rejected: ${subject}`);
+      assert.deepEqual(validateSubject(subjectFor(company, topic), { companyName: company }), [], `wrongly rejected: ${topic}`);
     }
   });
 
   it("is inert without a company name, and never fires on a short one", () => {
-    assert.deepEqual(validateSubject("Backend y Salesforce en LATAM y España", {}), []);
-    assert.deepEqual(validateSubject("Ab abre backend en LATAM y en España hoy", { companyName: "Ab" }), [], "a 2-letter name is too ambiguous to judge");
+    assert.deepEqual(validateSubject("Getnet abre backend", {}), []);
+    assert.deepEqual(validateSubject(subjectFor("Ab", "Ab abre backend en LATAM"), { companyName: "Ab" }), [], "a 2-letter name is too ambiguous to judge");
   });
 });
 
-/** The owner picked the neutral fragment over the direct question, so a question mark is a rejection, not a style. */
-describe("a subject is a fragment, not a question", () => {
+/** A question mark in the topic is a rejection, not a style. */
+describe("a topic is a phrase, not a question", () => {
   it("rejects both the Spanish opening mark and the closing one", () => {
-    for (const s of ["¿Cómo están cubriendo backend en España?", "Como estan cubriendo backend en Espana?"]) {
-      assert.ok(validateSubject(s, {}).some((v) => v.kind === "asks_a_question"), `not caught: ${s}`);
+    for (const topic of ["¿Cómo cubren backend?", "Como cubren backend?"]) {
+      assert.ok(kinds(subjectFor("Affirm", topic), { companyName: "Affirm" }).includes("asks_a_question"), `not caught: ${topic}`);
     }
   });
 
-  it("does not fire on a subject that merely mentions a question", () => {
-    assert.deepEqual(validateSubject("Flybondi: una pregunta sobre ingeniería", { companyName: "Flybondi" }), []);
+  it("does not fire on a topic that merely mentions a question", () => {
+    assert.deepEqual(validateSubject(subjectFor("Flybondi", "Una pregunta de ingeniería"), { companyName: "Flybondi" }), []);
+  });
+});
+
+// ---- No company name on file: no header, Avalith still never named ---------------------------------------------------
+
+describe("a recipient with no company name on file gets no header", () => {
+  const blanks = [undefined, null, "", "   "];
+
+  it("accepts a subject WITHOUT the header", () => {
+    for (const companyName of blanks) {
+      assert.deepEqual(validateSubject("Backend y datos en tu equipo de ingeniería", { companyName }), [], String(companyName));
+    }
+  });
+
+  it("does not apply the header checks at all", () => {
+    for (const companyName of blanks) {
+      const k = kinds("Backend en Card y Fraud", { companyName });
+      assert.ok(!k.some((x) => x === "wrong_shape" || x === "wrong_company" || x === "avalith_outside_header" || x === "topic_too_long"), k.join());
+    }
+  });
+
+  it('still rejects a subject naming Avalith: "para Avalith" must stay impossible in both branches', () => {
+    for (const companyName of blanks) {
+      assert.ok(kinds("Capacidad de ingeniería para Avalith", { companyName }).includes("names_avalith"));
+      assert.ok(kinds("Avalith <-> Algo: Backend", { companyName }).includes("names_avalith"), "an invented header is Avalith in the subject");
+    }
+    assert.match(describeViolations([{ kind: "names_avalith" }]), /named Avalith/);
+  });
+
+  it("applies the content checks to the whole line", () => {
+    const k = kinds("Servicios para tu equipo?", { companyName: null, senderName: "Cristian Civita" });
+    assert.ok(k.includes("banned_phrase") && k.includes("asks_a_question"), k.join());
+    assert.ok(kinds("Cristian y el backend", { companyName: null, senderName: "Cristian Civita" }).includes("names_sender"));
+  });
+
+  it("uses the 60-character ceiling here and the 72 ceiling with a header", () => {
+    const atNoHeaderLimit = "a".repeat(SUBJECT_NO_HEADER_MAX_CHARS);
+    assert.deepEqual(validateSubject(atNoHeaderLimit, { companyName: null }), []);
+    assert.deepEqual(validateSubject(`${atNoHeaderLimit}a`, { companyName: null }), [{ kind: "too_long", length: 61, max: SUBJECT_NO_HEADER_MAX_CHARS }]);
+    // 61-72 characters is fine with a header (company "Tecnosoftware": header 29 + topic 30 = 59 is short, so use a long company).
+    const company = "Tecnosoftware".padEnd(31, "x");
+    const longButLegal = subjectFor(company, "a".repeat(27));
+    assert.ok(longButLegal.length > SUBJECT_NO_HEADER_MAX_CHARS && longButLegal.length <= SUBJECT_MAX_CHARS);
+    assert.deepEqual(validateSubject(longButLegal, { companyName: company }), []);
+  });
+
+  it("does not apply the 30-character topic limit to a headerless subject", () => {
+    assert.deepEqual(validateSubject("a".repeat(45), { companyName: null }), []);
   });
 });
