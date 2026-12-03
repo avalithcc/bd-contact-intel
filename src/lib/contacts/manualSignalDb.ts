@@ -14,6 +14,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { personIdMap, signal, type Signal } from "@/db/schema";
 import { planManualSignal } from "@/lib/contacts/manualSignal";
+import { MANUAL_PASTE_SOURCE } from "@/lib/outreach/personNotes";
 
 export async function addManualSignal(personId: string, rawText: string, actorBdId: string): Promise<Signal> {
   const plan = planManualSignal(rawText);
@@ -27,7 +28,7 @@ export async function addManualSignal(personId: string, rawText: string, actorBd
     .values({
       personId,
       leadId: leadMapping?.legacyId ?? null,
-      source: "manual_paste",
+      source: MANUAL_PASTE_SOURCE,
       data: { body: plan.text, pastedAt: new Date().toISOString() },
       actorBdId,
     })

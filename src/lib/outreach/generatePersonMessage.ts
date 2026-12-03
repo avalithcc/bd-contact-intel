@@ -18,7 +18,8 @@ import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { Locale } from "@/lib/i18n/locales";
 import { isMessageLanguage, type MessageLanguage } from "@/lib/outreach/messageLanguage";
 import { isOutreachChannel, DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
-import { loadPersonAdNotes, type PostingTextSource } from "@/lib/outreach/personAdNotes";
+import type { PostingTextSource } from "@/lib/outreach/personNotes";
+import { loadPersonNotesLive } from "@/lib/outreach/personNotesDb";
 
 export type { GenerateOutreachMessageResult };
 
@@ -52,7 +53,7 @@ export async function generatePersonOutreachMessage(
     .from(personBdConnection)
     .where(and(eq(personBdConnection.personId, personId), eq(personBdConnection.bdId, me.id)));
 
-  const signalBodies = await loadPersonAdNotes(row.companyKey, adSource);
+  const signalBodies = await loadPersonNotesLive({ personId, companyKey: row.companyKey }, adSource);
 
   const company = row.companyKey ? await getCompanyPostingsForKey(row.companyKey) : null;
 
