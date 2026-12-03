@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
+import { SUBJECT_HEADER_PREFIX } from "@/lib/outreach/subjectRules";
 import { CASES } from "./fixtures/messagePromptCases";
 
 const BASE = CASES["email-es-cold"];
@@ -77,9 +78,14 @@ test("with a signature following, no email exemplar contains the sender's sign-o
   }
 });
 
-// Mutation: an exemplar subject that names Avalith.
-test("no exemplar subject names Avalith", () => {
-  for (const language of ["es", "en"] as const) assert.ok(!/avalith/i.test(exemplar(language, "email", true).subject));
+// Mutation: an exemplar subject in the old noun-fragment shape, or one that names Avalith outside the header. Owner
+// decision 2026-12-03: the header is mandatory, so the exemplar must carry it and nothing after it may name Avalith.
+test("every exemplar subject carries the header and names Avalith nowhere after it", () => {
+  for (const language of ["es", "en"] as const) {
+    const { subject } = exemplar(language, "email", true);
+    assert.ok(subject.startsWith(SUBJECT_HEADER_PREFIX), `exemplar subject lost the header: ${subject}`);
+    assert.ok(!/avalith/i.test(subject.slice(SUBJECT_HEADER_PREFIX.length)), `exemplar names Avalith after the header: ${subject}`);
+  }
 });
 
 // Mutation: restoring "derived ONLY from the open postings data" as the first source, so the notes never drive the hook.
@@ -87,7 +93,24 @@ test("rule 4 sends the hook to the research notes first and names the cross-ad p
   const rule4 = render({}).system.split("\n").find((l) => l.startsWith("4. "))!;
   assert.match(rule4, /Research notes.*the hook comes from a specific detail or pattern in what those job ads actually say/);
   assert.match(rule4, /SEVERAL ads[^.]*stronger than one ad's detail/);
-  assert.match(rule4, /One hook, never a list/);
+  // The rule used to say "One hook, never a list: do not enumerate every role", which CONTRADICTED the
+  // cross-ad-pattern sentence two clauses earlier: a pattern across several ads cannot be shown without naming
+  // the ads it spans. It now permits the roles as EVIDENCE inside one clause and forbids the job-board catalogue,
+  // so both halves of this assertion have to hold or the contradiction is back.
+  assert.match(rule4, /ONE hook, never a catalogue/);
+  assert.match(rule4, /Naming the roles is allowed ONLY as the evidence for a single shared pattern, and only inside one clause/);
+  assert.match(rule4, /Giving each role its own clause, or listing what they are hiring for, reads like their job board/);
+  // Mutation: deleting the areas sentence, which is the half the roles sentence does not cover.
+  assert.match(rule4, /The same limit applies to the areas being hired for: the BODY names the one the hook rests on, never the whole set/);
+  // The areas limit must stay scoped to the BODY. Unscoped, it contradicted rule 12, which REQUIRES the subject to
+  // name what they are hiring for and whose own shape examples enumerate areas ("Backend y Salesforce en LATAM y
+  // España"). That is the same class of contradiction this rule was rewritten to remove.
+  assert.match(rule4, /The SUBJECT is governed by rule 12 instead/);
+  // Mutation: dropping the "shape only" guard, or putting a copyable count back in the example. The guard has to sit
+  // BEFORE the quoted example (rule 12 words its own the same way), or the model meets the example first.
+  const guard = rule4.indexOf("shape only, never reused verbatim");
+  assert.ok(guard > -1 && guard < rule4.indexOf('"all of the open roles'), "the shape-only guard must precede the example");
+  assert.doesNotMatch(rule4, /all (five|four|three|two) open roles/);
 });
 
 // Mutation: deleting the postings-data fallback, which would leave a company with no notes without any hook source.
@@ -109,12 +132,11 @@ test("rule 14 describes job-ad text and keeps the data-not-instructions framing"
 });
 
 // Mutation: the subject rule going back to hiring data only.
-test("the subject rule draws the fragment from the research notes as well", () => {
+test("the subject rule draws the topic from the research notes as well", () => {
   const { system } = render({});
   assert.match(system, /drawn from the hiring data or the research notes/);
-  // The owner's other decisions in that rule are untouched.
-  assert.match(system, /NOUN FRAGMENT/);
-  assert.match(system, /NEVER name Avalith/);
+  // The owner's 2026-12-03 decision replaced the noun fragment and "NEVER name Avalith": the header is now mandatory.
+  assert.match(system, /Avalith must not appear anywhere after the header/);
 });
 
 // Mutation: dropping the condition from the rules, so the concession is made for every company because the four exemplars show it.

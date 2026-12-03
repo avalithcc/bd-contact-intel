@@ -2,7 +2,27 @@
  * Characterization test: pins, byte for byte, what buildOutreachMessagePrompt renders for the Spanish inputs the
  * live callers send (no `purpose`). The prompt is shared by five callers that generate the app's outreach
  * messages in production, and a regression there has no other test watching it. Goldens in
- * tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-12-02 for an intentional, owner-approved change to the SYSTEM
+ * tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-12-03 for an intentional, owner-approved change to the SYSTEM
+ * prompt only: rule 4's "One hook, never a list: do not enumerate every role or every area" CONTRADICTED the
+ * cross-ad-pattern sentence two clauses earlier in the SAME rule, which asks for "what they share, what they all
+ * stress" and calls it stronger than one ad's detail. A pattern across several ads cannot be shown without naming the
+ * ads it spans, so the rule at once demanded and forbade the strongest hook available. It now permits the roles as the
+ * EVIDENCE for one shared pattern inside a single clause, and forbids the job-board catalogue (a clause per role, or a
+ * list of what they are hiring for). Found by reading a real draft for a company whose five open ads all said
+ * "hands-on": the draft named the five as proof of that pattern, which read well and broke the old wording.
+ * The limit on AREAS is scoped to the BODY, and says so: unscoped, it contradicted rule 12, which REQUIRES the
+ * subject to name what they are hiring for and whose own shape examples enumerate areas ("Backend y Salesforce en
+ * LATAM y España"). The first draft of this very fix shipped that second contradiction and a review caught it.
+ * The rule's shape example carries no count ("all of the open roles", not "all five"), because a digit in an
+ * example is a fact the model can copy onto a company with three ads - the same lesson as the exemplars.
+ * Re-captured AGAIN on 2026-12-03, same day, for a second intentional, owner-approved change to the SYSTEM prompt
+ * only: the email subject is now "Avalith <-> {their company}: {topic}" in both languages. It REVERSES two of his earlier calls, the
+ * 2026-11-17 noun fragment and "NEVER name Avalith in the subject", and he made it knowing that. Rule 12's subject section
+ * states the mandatory header, the 30-character topic limit and "Avalith must not appear anywhere after the header", and the
+ * Spanish exemplar's subject carries the header; the old shape examples were replaced. Only those lines moved
+ * (verified per fixture: the three email goldens differ in nothing else; the two LinkedIn goldens have no subject and are
+ * byte-identical, and every `prompt` is unchanged). The shape is also ENFORCED, not just requested: src/lib/outreach/subjectRules.ts.
+ * Previously re-captured on 2026-12-02 for an intentional, owner-approved change to the SYSTEM
  * prompt only: the four exemplars now teach the researched shape and the 90-150 / 60-100 word lengths, rule 4 takes the hook from the
  * research notes (postings data as fallback), rule 14 describes job-ad text, and the subject rule may draw on the notes. The five
  * `prompt` assertions are unchanged. Previously re-captured on 2026-12-01 for an intentional, owner-approved prompt

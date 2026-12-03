@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
+import { SUBJECT_HEADER_PREFIX, SUBJECT_MAX_CHARS, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_TOPIC_MAX_CHARS, validateSubject } from "@/lib/outreach/subjectRules";
 import { buildSequenceDraftInput } from "@/lib/sequences/draftInput";
 import { signatureWillFollow } from "@/lib/signature/compose";
 import { CASES } from "./fixtures/messagePromptCases";
@@ -114,43 +115,39 @@ test("a blank displayName falls through to the person's company, then to absence
   // Mutation caught: printing `Company: ` for a blank name in either branch.
 });
 
-test("the subject rule bars Avalith, caps the length, and bans the vendor vocabulary", () => {
+test("the subject rule fixes the header, limits the topic, and bans the vendor vocabulary", () => {
   const subjectRule = rule(buildOutreachMessagePrompt(EMAIL).system, 12);
-  assert.match(subjectRule, /NEVER name Avalith, and never name the sender, in the subject/);
-  assert.match(subjectRule, /35-50 characters, never over 60/);
+  // Owner decision 2026-12-03: the header is mandatory and Avalith appears nowhere after it.
+  assert.ok(subjectRule.includes(`The subject is exactly: ${SUBJECT_HEADER_PREFIX}{their company}: {topic}`), "the mandatory header is not stated");
+  assert.match(subjectRule, /Avalith must not appear anywhere after the header/);
+  assert.match(subjectRule, /Never name the sender in the subject/);
+  assert.match(subjectRule, new RegExp(`The topic is at most ${SUBJECT_TOPIC_MAX_CHARS} characters`));
+  assert.match(subjectRule, new RegExp(`never over ${SUBJECT_MAX_CHARS}`));
+  assert.match(subjectRule, /the header is written for you, not chosen by you/);
+  assert.ok(!/NOUN FRAGMENT|NEVER name Avalith/.test(subjectRule), "the reversed 2026-11-17 wording is back");
   // "oportunidad" and "opportunity" are deliberately absent: the owner removed both on 2026-11-18, because his approved
   // call to action uses the Spanish one and the pairs here ban a concept, not a string in one language.
   for (const word of ["capacidad senior", "staff augmentation", "squads", "nearshore", "soluciones", "propuesta", "servicios", "solutions", "proposal", "services"]) {
     assert.ok(subjectRule.includes(`"${word}"`) || subjectRule.includes(`"senior ${word}"`), `vendor word missing from the subject rule: ${word}`);
   }
-  assert.match(subjectRule, /no "X para tu equipo", no "X para <company>"/);
-  assert.match(subjectRule, /never fall back to Avalith's name/);
-  // Every shape example must itself obey the 35-50 rule stated two lines above it: the model copies shapes, so an
-  // out-of-band example teaches out-of-band subjects. One of the three shipped at 31 characters.
-  // Deduped: the fragment rule and the shape-example line deliberately quote the same good subject, so the count is of
-  // DISTINCT good shapes being taught, not of occurrences.
-  const examples = [...new Set([...subjectRule.matchAll(/"([^"]+)"/g)].map((m) => m[1]!).filter((s) => /^(Backend|Los roles)/.test(s)))];
-  assert.equal(examples.length, 3, "the three shape examples moved or were renamed");
-  for (const e of examples) assert.ok(e.length >= 35 && e.length <= 50, `shape example out of its own 35-50 band (${e.length}): ${e}`);
-  // The shape that caused the complaint. The rule TEXT never asked for a headline; one example demonstrated one
-  // ("Affirm suma backend en Card y Fraud") and the model copied it, which is how "Getnet abre backend y Salesforce
-  // en LATAM y España" reached a real inbox. No good example may make the company act, and the bad one must stay
-  // named as bad: deleting it silently would let the shape drift back in.
-  for (const e of examples) assert.doesNotMatch(e, /^(Affirm|Getnet)\s+\w+/, `a shape example makes the company act: ${e}`);
-  // EVERY quoted subject in the rule is a shape the model may copy, the forbidden ones included: a 29-character
-  // "good" example teaches 29-character subjects however loudly the band is stated. I shipped exactly that here once.
-  const quoted = [...subjectRule.matchAll(/"([^"]+)"/g)].map((m) => m[1]!).filter((q) => /^(Backend|Los roles|Affirm|Getnet)/.test(q));
-  for (const q of quoted) assert.ok(q.length >= 35 && q.length <= 50, `a quoted subject in the rule is out of the 35-50 band (${q.length}): ${q}`);
-  assert.match(subjectRule, /NEVER this shape: "Affirm suma backend en Card y Fraud"/);
-  assert.match(subjectRule, /NOUN FRAGMENT/, "the subject must be stated as a fragment, not a sentence");
-  // Mutation caught: restoring the one-clause subject rule, or dropping any listed word.
+  assert.match(subjectRule, /never invent a company name and never put Avalith's name there/);
+  // EVERY quoted subject in the rule is a shape the model may copy: each must carry the mandatory header and keep its
+  // topic within the stated limit, or the example teaches a longer or headerless subject however loudly the rule speaks.
+  const quoted = [...subjectRule.matchAll(/"([^"]+)"/g)].map((m) => m[1]!).filter((q) => q.startsWith(SUBJECT_HEADER_PREFIX) && !q.includes("{"));
+  assert.equal(quoted.length, 3, "the three shape examples moved or were renamed");
+  for (const q of quoted) {
+    assert.deepEqual(validateSubject(q, { companyName: "Affirm" }), [], `a shape example breaks the rule it teaches: ${q}`);
+  }
+  assert.match(subjectRule, /Shape examples, for a company called Affirm \(shape only, never reuse them verbatim\)/);
+  // Mutation caught: restoring the noun-fragment rule, dropping a listed word, or an example that breaks its own rule.
 });
 
 test("subject examples and exemplar subjects stay on Affirm and never name a real prospect or the vendor service", () => {
   for (const language of ["es", "en"] as const) {
     const { system } = buildOutreachMessagePrompt({ ...EMAIL, language });
     const subject = /\{"subject": "([^"]+)"/.exec(system)![1];
-    assert.ok(!/nearshore|squads|avalith|capacidad/i.test(subject), `exemplar subject sells the vendor: ${subject}`);
+    assert.ok(!/nearshore|squads|capacidad/i.test(subject), `exemplar subject sells the vendor: ${subject}`);
+    assert.deepEqual(validateSubject(subject, { companyName: "Affirm" }), [], `the exemplar teaches a subject the validator rejects: ${subject}`);
     for (const prospect of ["Nubank", "Twilio", "Snowflake", "Upshop", "Mastercard"]) {
       assert.ok(!system.includes(prospect), `${prospect} must never be named in the prompt`);
     }
@@ -183,4 +180,24 @@ test("signatureWillFollow uses the send path's test: a null, empty or fully stri
   assert.equal(signatureWillFollow("<script>alert(1)</script>"), false);
   assert.equal(signatureWillFollow("<div>Cristian Civita</div>"), true);
   // Mutation caught: testing the raw string for truthiness instead of the sanitized result.
+});
+
+test("rule 12 is rendered per branch: header rules with a company name, no-header rules without one", () => {
+  const withName = rule(buildOutreachMessagePrompt(EMAIL).system, 12);
+  assert.ok(withName.includes(`The subject is exactly: ${SUBJECT_HEADER_PREFIX}{their company}: {topic}`));
+  assert.ok(!/NEVER name Avalith|has NO "Avalith <->" header/.test(withName));
+
+  const blankContact = { ...EMAIL, company: null, contact: { ...EMAIL.contact, companyName: "  " } };
+  for (const input of [blankContact, { ...blankContact, contact: { ...blankContact.contact, companyName: null } }]) {
+    const without = rule(buildOutreachMessagePrompt(input).system, 12);
+    assert.match(without, /has NO "Avalith <->" header/);
+    assert.match(without, /NEVER name Avalith, and never name the sender, in the subject/);
+    assert.match(without, new RegExp(`never over ${SUBJECT_NO_HEADER_MAX_CHARS}`));
+    assert.ok(!without.includes("The subject is exactly") && !without.includes("the header is written for you"), "header rules leaked into the no-company prompt");
+    assert.ok(without.includes('"capacidad senior"'), "the vendor vocabulary line must survive in both branches");
+  }
+  // The posting company's display name counts as a company name, same precedence as the Company: line.
+  const viaPosting = rule(buildOutreachMessagePrompt({ ...blankContact, company: { ...CASES["email-es-full"].company!, displayName: "Tecnosoftware" } } as never).system, 12);
+  assert.ok(viaPosting.includes("The subject is exactly"));
+  // Mutation caught: rendering one branch for both, or deciding the branch from contact.companyName alone.
 });

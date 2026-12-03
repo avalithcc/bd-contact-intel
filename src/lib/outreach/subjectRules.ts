@@ -13,11 +13,48 @@
  * from, or the two drift apart silently.
  */
 
-/** The rule's own ceiling, separate from `MAX_SUBJECT_CHARS` in emailOutputParsing.ts, which is a 150-char anti-abuse
- * cap on anything reaching the UI. This is the editorial limit a subject must satisfy to be accepted. */
-export const SUBJECT_MAX_CHARS = 60;
-/** The shape the rule asks for. Under this is not rejected — a short, concrete subject is fine — but it is reported. */
-export const SUBJECT_TARGET_MIN_CHARS = 35;
+// FORMAT, owner decision of 2026-12-03: every outreach subject, in both languages, is
+//
+//     Avalith <-> {their company}: {topic}
+//
+// e.g. "Avalith <-> Tecnosoftware: Apoyo en los equipos IT", a subject he sent and approved. This REVERSES two of his
+// earlier calls on purpose: the 2026-11-17 noun-fragment shape, and "NEVER name Avalith in the subject". He was told so
+// and chose it anyway. Do not "fix" it back.
+//
+// What did NOT change is why the old Avalith check existed: a missing company placeholder once made the model address
+// Avalith as the RECIPIENT, and four emails went out "para Avalith". Naming Avalith in the header is now mandatory, so
+// that bug can no longer be caught by "Avalith appears". It is caught instead by `wrong_company` (the segment after the
+// header must be the recipient's company) and `avalith_outside_header` (Avalith may appear nowhere else).
+export const SUBJECT_HEADER_PREFIX = "Avalith <-> ";
+const SUBJECT_HEADER_SEPARATOR = ": ";
+
+/** The fixed part of a subject for a given company: "Avalith <-> Tecnosoftware: ". The topic is appended after it. */
+export function buildSubjectHeader(companyName: string): string {
+  return `${SUBJECT_HEADER_PREFIX}${companyName.trim()}${SUBJECT_HEADER_SEPARATOR}`;
+}
+
+// LENGTHS, from a measurement. Across the 45 companies the producer can currently reach, the display-name length is
+// min 4, median 8, max 31. The header costs 13 ("Avalith <-> ") + name + 2 (": "), so 23 characters at the median and 46
+// at the worst case. The old 60 ceiling never had to carry a mandatory header; 72 leaves the worst-case header
+// (46) plus a 26-character topic, and a median header (23) plus the full 30. The earlier "72 characters against a ceiling
+// of 60" incident was a subject IGNORING the rule, which is a different thing from a format that needs the room.
+//
+// The ceiling is therefore not the editorial limit any more: the topic is the only part the model chooses, so
+// SUBJECT_TOPIC_MAX_CHARS is the limit that actually shapes the line.
+/** Ceiling on the whole subject, separate from `MAX_SUBJECT_CHARS` in emailOutputParsing.ts (a 150-char anti-abuse cap). */
+export const SUBJECT_MAX_CHARS = 72;
+/** The editorial limit: the topic after "Avalith <-> Company: ". Over this is rejected and regenerated. */
+export const SUBJECT_TOPIC_MAX_CHARS = 30;
+// NO COMPANY NAME ON FILE: two branches exist on purpose, do not simplify them into one. Measured in production on
+// 2026-12-03: of 27,601 live persons, 5,814 have no company name; 4,900 of those are mailable and 19 are already
+// sequence members, and the contact record's "Generar mensaje" button does not refuse them. The header relates Avalith to a
+// company, so with no company there is nothing to relate to and the model would invent one. Those subjects carry NO header,
+// may never name Avalith (the "para Avalith" incident: four emails sent), and keep the ceiling the old rule had. 72 and the
+// 30-character topic limit exist to pay for a header and a topic segment, neither of which this branch has.
+export const SUBJECT_NO_HEADER_MAX_CHARS = 60;
+export const SUBJECT_NO_HEADER_TARGET_MIN_CHARS = 35;
+/** The topic length the prompt aims for. Under this is not rejected — a short, concrete topic is fine — only asked for. */
+export const SUBJECT_TOPIC_TARGET_MIN_CHARS = 15;
 
 /**
  * Vendor vocabulary, exactly as the prompt lists it. The prompt text below is BUILT from this array, so adding a term
@@ -58,8 +95,14 @@ export type SubjectViolation =
   | { kind: "banned_word_pair"; terms: [string, string] }
   | { kind: "too_long"; length: number; max: number }
   | { kind: "names_avalith" }
+  | { kind: "topic_too_long"; length: number; max: number }
+  // Not "Avalith <-> {company}: {topic}": the prefix is missing, there is no ": " after the company, or a part is empty.
+  | { kind: "wrong_shape"; detail: "prefix" | "separator" | "empty_company" | "empty_topic" }
+  // The segment after the header shares no word with the recipient's company: the placeholder guard (see above).
+  | { kind: "wrong_company"; company: string }
+  // Avalith may appear in the header only.
+  | { kind: "avalith_outside_header" }
   | { kind: "names_sender" }
-  // The owner's choice: the subject is a neutral FRAGMENT naming what they are hiring for, not a question.
   | { kind: "asks_a_question" }
   // The headline form: the recipient's company as the subject of a verb, so the subject reads as a news bulletin ABOUT
   // them instead of a line written TO them. Reported as "Getnet abre backend y Salesforce en LATAM y España", which is
@@ -80,23 +123,87 @@ function containsWord(haystack: string, word: string): boolean {
   return new RegExp(`(^|[^\\p{L}\\p{N}_])${word}($|[^\\p{L}\\p{N}_])`, "u").test(haystack);
 }
 
-/**
- * Everything that must hold about a subject before it is worth showing a BD.
- *
- * `senderName` is checked because the rule forbids naming the sender, and "Avalith" because of the defect recorded in
- * messagePrompt.ts: a missing company placeholder once made the model address Avalith as the recipient, and four of
- * those emails were sent. A subject reading "para Avalith" is that bug surfacing, so it is rejected outright.
- */
-export function validateSubject(subject: string, opts: { senderName?: string | null; companyName?: string | null } = {}): SubjectViolation[] {
+function alnumTokens(text: string, minLength: number): string[] {
+  return normalizeSubject(text)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t.length >= minLength);
+}
+
+/** The pieces of "Avalith <-> {company}: {topic}"; `topic` falls back to the best available text so content checks still run. */
+function splitSubject(subject: string): { prefixed: boolean; company: string | null; topic: string; rest: string } {
+  const prefixed = subject.startsWith(SUBJECT_HEADER_PREFIX);
+  const rest = prefixed ? subject.slice(SUBJECT_HEADER_PREFIX.length) : subject;
+  if (!prefixed) return { prefixed, company: null, topic: subject, rest };
+  const at = rest.indexOf(SUBJECT_HEADER_SEPARATOR);
+  if (at === -1) return { prefixed, company: null, topic: rest, rest };
+  return { prefixed, company: rest.slice(0, at), topic: rest.slice(at + SUBJECT_HEADER_SEPARATOR.length), rest };
+}
+
+/** The branch for a recipient with no company name: no header, so every content check reads the whole line. */
+function validateHeaderlessSubject(subject: string, opts: { senderName?: string | null }): SubjectViolation[] {
   const violations: SubjectViolation[] = [];
   const normalized = normalizeSubject(subject);
-
   for (const term of SUBJECT_BANNED_PHRASES) {
     if (normalized.includes(normalizeSubject(term))) violations.push({ kind: "banned_phrase", term });
   }
+  for (const [a, b] of BANNED_WORD_PAIRS) {
+    if (containsWord(normalized, a) && containsWord(normalized, b) && !violations.some((v) => v.kind === "banned_phrase" && normalizeSubject(v.term) === `${a} ${b}`)) {
+      violations.push({ kind: "banned_word_pair", terms: [a, b] });
+    }
+  }
+  if (subject.length > SUBJECT_NO_HEADER_MAX_CHARS) violations.push({ kind: "too_long", length: subject.length, max: SUBJECT_NO_HEADER_MAX_CHARS });
+  if (containsWord(normalized, "avalith")) violations.push({ kind: "names_avalith" });
+  const sender = opts.senderName?.trim();
+  if (sender) {
+    const firstName = normalizeSubject(sender.split(/\s+/)[0] ?? "");
+    if (firstName.length > 2 && containsWord(normalized, firstName)) violations.push({ kind: "names_sender" });
+  }
+  if (subject.includes("?") || subject.includes("\u00bf")) violations.push({ kind: "asks_a_question" });
+  return violations;
+}
+
+/**
+ * Everything that must hold about a subject before it is worth showing a BD.
+ *
+ * The shape and company checks read the whole line; the CONTENT checks (vendor vocabulary, question mark, sender,
+ * company headline) read the TOPIC only, because the header legitimately contains the company name and a company
+ * called "X Services" must not trip the "services" ban. When the shape is broken there is no topic to isolate, so the
+ * content checks fall back to whatever follows the prefix, or to the whole line.
+ *
+ * `companyName` powers `wrong_company`, the guard for the defect recorded in messagePrompt.ts: a missing company
+ * placeholder once made the model address Avalith as the recipient, and four of those emails were sent. Without a
+ * company name only that one check is skipped.
+ */
+export function validateSubject(subject: string, opts: { senderName?: string | null; companyName?: string | null } = {}): SubjectViolation[] {
+  const recipient = opts.companyName?.trim();
+  if (!recipient) return validateHeaderlessSubject(subject, opts);
+
+  const violations: SubjectViolation[] = [];
+  const { prefixed, company: companySegment, topic, rest } = splitSubject(subject);
+  const normalizedTopic = normalizeSubject(topic);
+
+  if (!prefixed) violations.push({ kind: "wrong_shape", detail: "prefix" });
+  else if (companySegment === null) violations.push({ kind: "wrong_shape", detail: "separator" });
+  else if (companySegment.trim() === "") violations.push({ kind: "wrong_shape", detail: "empty_company" });
+  else if (topic.trim() === "") violations.push({ kind: "wrong_shape", detail: "empty_topic" });
+
+  if (companySegment !== null && companySegment.trim() !== "") {
+    const wanted = alnumTokens(recipient, 3);
+    const found = new Set(alnumTokens(companySegment, 3));
+    // A name with no token of 3+ characters ("3M", "X") cannot share one, so it is compared as a whole instead.
+    const matches = wanted.length > 0 ? wanted.some((t) => found.has(t)) : normalizeSubject(companySegment).includes(normalizeSubject(recipient));
+    if (!matches) violations.push({ kind: "wrong_company", company: recipient });
+  }
+
+  // Everything after the header. Without a recognizable header the whole line is "after" it, so "para Avalith" is caught.
+  if (normalizeSubject(rest).includes("avalith")) violations.push({ kind: "avalith_outside_header" });
+
+  for (const term of SUBJECT_BANNED_PHRASES) {
+    if (normalizedTopic.includes(normalizeSubject(term))) violations.push({ kind: "banned_phrase", term });
+  }
 
   for (const [a, b] of BANNED_WORD_PAIRS) {
-    if (containsWord(normalized, a) && containsWord(normalized, b)) {
+    if (containsWord(normalizedTopic, a) && containsWord(normalizedTopic, b)) {
       // Already reported as the exact phrase; do not count the same text twice.
       if (!violations.some((v) => v.kind === "banned_phrase" && normalizeSubject(v.term) === `${a} ${b}`)) {
         violations.push({ kind: "banned_word_pair", terms: [a, b] });
@@ -107,29 +214,31 @@ export function validateSubject(subject: string, opts: { senderName?: string | n
   if (subject.length > SUBJECT_MAX_CHARS) {
     violations.push({ kind: "too_long", length: subject.length, max: SUBJECT_MAX_CHARS });
   }
-
-  if (containsWord(normalized, "avalith")) violations.push({ kind: "names_avalith" });
+  // Only a parsed topic is measured against the topic limit: a subject with no header already reports wrong_shape.
+  if (prefixed && companySegment !== null && topic.trim().length > SUBJECT_TOPIC_MAX_CHARS) {
+    violations.push({ kind: "topic_too_long", length: topic.trim().length, max: SUBJECT_TOPIC_MAX_CHARS });
+  }
 
   const sender = opts.senderName?.trim();
   if (sender) {
     const firstName = normalizeSubject(sender.split(/\s+/)[0] ?? "");
-    if (firstName.length > 2 && containsWord(normalized, firstName)) violations.push({ kind: "names_sender" });
+    if (firstName.length > 2 && containsWord(normalizedTopic, firstName)) violations.push({ kind: "names_sender" });
   }
 
-  if (subject.includes("?") || subject.includes("\u00bf")) violations.push({ kind: "asks_a_question" });
+  if (topic.includes("?") || topic.includes("\u00bf")) violations.push({ kind: "asks_a_question" });
   // High precision on purpose: a company name followed by punctuation or a connector is fine ("Flybondi: una pregunta
-  // sobre ingenieria", "Plataforma 10 y el equipo de ingenieria"), because neither makes the company act. Only a BARE
-  // word after it turns the line into a headline. Grammar is not regex-detectable in general; this catches the one
-  // shape that was actually produced, and rejects nothing that exists today.
-  const company = opts.companyName?.trim();
-  if (company && company.length > 2) {
-    const head = normalizeSubject(subject);
-    const name = normalizeSubject(company);
+  // sobre ingenieria", "Plataforma 10 y el equipo de ingenieria"), because neither makes the company act. Only a
+  // BARE word after it turns the line into a headline. Grammar is not regex-detectable in general; this catches the one
+  // shape that was actually produced, and rejects nothing that exists today. It reads the TOPIC: the header names the
+  // company by design, but a topic can itself read as a headline ("Tecnosoftware abre backend").
+  if (recipient.length > 2) {
+    const name = normalizeSubject(recipient);
+    const head = normalizedTopic.trimStart();
     if (head.startsWith(name)) {
-      const rest = head.slice(name.length).trimStart();
-      const next = rest.split(/\s+/)[0] ?? "";
-      const connector = next === "" || /^[:,\u2013\u2014-]/.test(rest) || ["y", "e", "and", "en", "in", "de", "of", "para", "for"].includes(next);
-      if (!connector) violations.push({ kind: "company_headline", company });
+      const after = head.slice(name.length).trimStart();
+      const next = after.split(/\s+/)[0] ?? "";
+      const connector = next === "" || /^[:,\u2013\u2014-]/.test(after) || ["y", "e", "and", "en", "in", "de", "of", "para", "for"].includes(next);
+      if (!connector) violations.push({ kind: "company_headline", company: recipient });
     }
   }
   return violations;
@@ -160,13 +269,26 @@ export function describeViolations(violations: readonly SubjectViolation[]): str
         case "too_long":
           return `it was ${v.length} characters, over the hard maximum of ${v.max}`;
         case "names_avalith":
-          return "it named Avalith, which the subject must never do";
+          return "it named Avalith, which a subject with no company on file must never do";
+        case "topic_too_long":
+          return `its topic was ${v.length} characters, over the maximum of ${v.max} for the part after "Avalith <-> Company: "`;
+        case "wrong_shape":
+          return {
+            prefix: `it did not start with "${SUBJECT_HEADER_PREFIX}"; the subject must read "Avalith <-> {their company}: {topic}"`,
+            separator: 'it had no ": " after the company name; the subject must read "Avalith <-> {their company}: {topic}"',
+            empty_company: 'the company name between "Avalith <-> " and ": " was empty',
+            empty_topic: 'the topic after "Avalith <-> {their company}: " was empty',
+          }[v.detail];
+        case "wrong_company":
+          return `the name after "Avalith <-> " was not the recipient's company; it must be "${v.company}"`;
+        case "avalith_outside_header":
+          return 'it named Avalith after the header; Avalith may appear only in the leading "Avalith <-> " and nowhere else';
         case "asks_a_question":
-          return "it was a question; the subject must be a neutral fragment naming what they are hiring for, with no question mark";
+          return "its topic was a question; the topic must be a neutral phrase with no question mark";
         case "company_headline":
-          return `it started with "${v.company}" followed by a verb, which reads as a news headline about them instead of a line written to them`;
+          return `its topic started with "${v.company}" followed by a verb, which reads as a news headline about them instead of a line written to them`;
         case "names_sender":
-          return "it named the sender, which the subject must never do";
+          return "its topic named the sender, which the subject must never do";
       }
     })
     .join("; ");

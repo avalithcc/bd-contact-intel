@@ -97,6 +97,17 @@ export type GenerateOutreachMessageResult =
 export const SUBJECT_RETRY_ATTEMPTS = 2;
 
 /**
+ * The options every subject check receives, built in ONE place so the full-generation path and the subject-only path
+ * cannot drift (the subject-only path once passed only the sender, silently skipping the company check).
+ * The company is the SAME name the prompt writes into its `Company:` line (the posting company's display name, then the
+ * contact's), because the model copies that name into the "Avalith <-> {company}:" header and the check compares against it.
+ */
+export function subjectRuleOptions(input: BuildOutreachMessagePromptInput): { senderName: string; companyName: string | null } {
+  const displayName = input.company?.displayName?.trim();
+  return { senderName: input.senderName, companyName: displayName ? displayName : input.contact.companyName };
+}
+
+/**
  * Regenerates while the subject or the body breaks the vendor-vocabulary rule, telling the model exactly what it broke.
  *
  * The two ends differ on purpose. A subject that still breaks the rule after the retries is returned and logged: a BD can
@@ -108,7 +119,7 @@ async function retryUntilRulesPass(
   first: ParsedEmailMessage,
   ctx: { system: string; prompt: string; input: BuildOutreachMessagePromptInput; generate: typeof generateText },
 ): Promise<ParsedEmailMessage | null> {
-  const subjectOpts = { senderName: ctx.input.senderName, companyName: ctx.input.contact.companyName };
+  const subjectOpts = subjectRuleOptions(ctx.input);
   let current = first;
 
   for (let attempt = 1; attempt <= SUBJECT_RETRY_ATTEMPTS; attempt++) {
@@ -233,7 +244,7 @@ export async function runGenerateOutreachSubject(
     if (!subject) return { ok: false, errorKey: "invalidModelOutput" };
 
     for (let i = 0; i < SUBJECT_RETRY_ATTEMPTS; i++) {
-      const violations = validateSubject(subject, { senderName: input.senderName });
+      const violations = validateSubject(subject, subjectRuleOptions(input));
       if (violations.length === 0) return { ok: true, subject };
       const next = await attempt(
         `\n\nYour previous attempt used the subject "${subject}", which was REJECTED because ${describeViolations(violations)}. Write a different subject that obeys every subject rule.`,
@@ -242,7 +253,7 @@ export async function runGenerateOutreachSubject(
       subject = next;
     }
 
-    const remaining = validateSubject(subject, { senderName: input.senderName });
+    const remaining = validateSubject(subject, subjectRuleOptions(input));
     if (remaining.length > 0) {
       console.error(`[outreach] regenerated subject still breaks the rule: ${JSON.stringify({ subject, violations: remaining })}`);
     }
