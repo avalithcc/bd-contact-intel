@@ -1,5 +1,5 @@
 /**
- * Wiring of the job-ad source on the Sequence draft path. The notes seam (loadPersonAdNotes) is covered in personAdNotes.test.ts;
+ * Wiring of the job-ad source on the Sequence draft path. The notes seam (loadPersonNotes) is covered in personNotes.test.ts;
  * what is pinned here is WHICH source each caller hands it. The DB-bound modules cannot run in a unit test, so this reads their
  * code (comments stripped, so prose cannot satisfy a match) the way the contacts-screen wiring tests do.
  *
@@ -20,8 +20,8 @@ const code = (p: string) =>
 const queries = code("src/lib/sequences/draftQueries.ts");
 const actions = code("src/app/(app)/sequences/actions.ts");
 
-test("the draft's notes are the company's job ads through the shared seam, not a signal read", () => {
-  assert.match(queries, /signalBodies: await loadPersonAdNotes\(companyKey, adSource\)/);
+test("the draft's notes come through the shared notes binding with the ad source, and the query layer reads no signal table itself", () => {
+  assert.match(queries, /signalBodies: await loadPersonNotesLive\(\{ personId: r\.person_id as string, companyKey \}, adSource\)/);
   assert.doesNotMatch(queries, /\bsignal\b/, "draftQueries must not touch the signal table");
 });
 

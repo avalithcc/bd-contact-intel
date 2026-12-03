@@ -11,7 +11,8 @@ import { db } from "@/db";
 import { auditLog, personBdConnection, sequence, sequenceDraft, sequenceMember } from "@/db/schema";
 import { getCompanyPostingsForKey } from "@/lib/hiring/queries";
 import { readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
-import { loadPersonAdNotes, type PostingTextSource } from "@/lib/outreach/personAdNotes";
+import type { PostingTextSource } from "@/lib/outreach/personNotes";
+import { loadPersonNotesLive } from "@/lib/outreach/personNotesDb";
 import { getSiteUrl } from "@/lib/config/siteUrl";
 import { runGenerateOutreachMessage, runGenerateOutreachSubject } from "@/lib/outreach/generateMessage";
 import type { RoleGroupKey } from "@/lib/roleGroups";
@@ -116,7 +117,7 @@ async function loadPromptArgs(bdId: string, r: Row, adSource: PostingTextSource)
       company: r.company as string | null,
     },
     connection: connection ?? null,
-    signalBodies: await loadPersonAdNotes(companyKey, adSource),
+    signalBodies: await loadPersonNotesLive({ personId: r.person_id as string, companyKey }, adSource),
     company: companyKey ? await getCompanyPostingsForKey(companyKey) : null,
   };
 }
