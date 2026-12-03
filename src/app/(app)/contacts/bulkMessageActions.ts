@@ -24,6 +24,7 @@ import { sanitizeBulkPersonIds } from "@/lib/contacts/bulkOwner";
 import { capBulkGenerateMessageIds, MAX_BULK_GENERATE_MESSAGES } from "@/lib/contacts/bulkMessages";
 import { getContactIdsForFilters, getContactListRowsByIds } from "@/lib/contacts/listQueries";
 import { resolveBulkRoleVisibility } from "@/lib/contacts/bulkTargetIds";
+import { BULK_RUN_OUT_OF_TIME, runBulkGenerate } from "@/lib/contacts/bulkGenerateRun";
 import { getDictionary } from "@/lib/i18n/server";
 import { generatePersonOutreachMessage } from "@/lib/outreach/generatePersonMessage";
 import { readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
@@ -85,18 +86,22 @@ export async function bulkGenerateMessagesAction(
   const rowById = new Map(rows.map((row) => [row.id, row]));
 
   // Job-ad text is read from STORAGE only: the bulk path adds no network time. This request already carries up to 25 sequential AI
-  // calls and its page sets no maxDuration, so a fetch phase here would bet on headroom nobody measured. The trade-off: a company whose
+  // calls under a budgeted deadline (BULK_GENERATE_BUDGET_MS), so a fetch phase here would eat headroom nobody measured. The trade-off: a company whose
   // postings have no stored description gets no ad text in a bulk draft (the generic email, exactly as before). The companies that
   // matter are prefilled by the daily auto run; a BD who wants the ad text for any other one drafts a single contact, and that
   // path fetches it and stores it for everyone after.
-  const results: BulkGenerateMessageResult[] = [];
-  for (const personId of ids) {
+  // Sequential by design (owner decision) and deadline-budgeted: see runBulkGenerate. The clock starts here, so the reads above
+  // are not charged to the budget.
+  const run = await runBulkGenerate({
+    ids,
+    generate: (personId) => generatePersonOutreachMessage(personId, locale, new FormData(), readStoredPostingDescriptions),
+    skipped: BULK_RUN_OUT_OF_TIME,
+  });
+  const results: BulkGenerateMessageResult[] = run.map(({ id: personId, result }) => {
     const row = rowById.get(personId);
     const name = row ? [row.firstName, row.lastName].filter(Boolean).join(" ") || personId : personId;
-    // Sequential by design (owner decision) — never Promise.all here.
-    const result = await generatePersonOutreachMessage(personId, locale, new FormData(), readStoredPostingDescriptions);
-    results.push({ personId, name, result });
-  }
+    return { personId, name, result };
+  });
 
   return { results, wasCapped };
 }

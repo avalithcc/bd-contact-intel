@@ -507,6 +507,7 @@ export const en = {
       generationFailed: "Couldn't generate a message right now. Try again in a moment.",
       invalidModelOutput: "The generated draft came back in an unexpected format. Try again in a moment.",
       bannedVocabulary: "The draft kept using vendor vocabulary we do not allow (for example \"staff augmentation\") after several attempts, so it was discarded. Try again.",
+      runOutOfTime: "Not generated: the run ran out of time. Select only these contacts by hand and generate again. Using the filter again starts from the same first contacts.",
     },
     // Shown above the generated message when prior LinkedIn history was fed
     // into the prompt (see historyCount in
