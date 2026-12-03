@@ -19,6 +19,7 @@ import {
 import { releaseMembersNow } from "@/lib/sequences/releaseNow";
 import { guardApprovalInput } from "@/lib/sequences/sendMoment";
 import { isUuid } from "@/lib/uuid";
+import { fillCompanyPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
 import { normalizePickerQuery, type PickerPage } from "@/lib/sequences/pickerFilters";
 import { listPickerPage } from "@/lib/sequences/pageQueries";
 import { formatOutreachSignalLabel } from "@/lib/outreach/messageSignalLabels";
@@ -99,10 +100,14 @@ export async function updateSequenceSettings(sequenceId: string, patch: { name?:
   return updateSequenceSettingsRow(me.id, sequenceId, patch);
 }
 
+// One click, one human: the fetching fill costs at most one 4s wait and stores what it got. Not exported (a "use server" export is
+// client-callable) and never taken from the client: each action below decides for itself.
+const fetchAdSource = (companyKey: string) => fillCompanyPostingDescriptions(companyKey);
+
 /** "Generar borrador" on one card: creates that member's missing draft only; an existing draft is never touched. */
 export async function generateMemberDraft(sequenceId: string, memberId: string): Promise<ClientDraftBatchResult> {
   const me = await getCurrentBd();
-  return withoutReasons(await generateMemberDraftRow(me.id, sequenceId, memberId));
+  return withoutReasons(await generateMemberDraftRow(me.id, sequenceId, memberId, { adSource: fetchAdSource }));
 }
 
 /**
@@ -148,7 +153,7 @@ export async function clearDraftLanguage(memberId: string): Promise<SetLanguageR
 /** "Regenerar" (single or bulk): explicit replacement, clears review and approval. */
 export async function regenerateSequenceDrafts(sequenceId: string, memberIds: string[], confirmedEdits: Record<string, number> = {}): Promise<ClientDraftBatchResult> {
   const me = await getCurrentBd();
-  return withoutReasons(await regenerateDrafts(me.id, sequenceId, memberIds, {}, validConfirmations(confirmedEdits)));
+  return withoutReasons(await regenerateDrafts(me.id, sequenceId, memberIds, memberIds.length === 1 ? { adSource: fetchAdSource } : {}, validConfirmations(confirmedEdits)));
 }
 
 /**
@@ -159,13 +164,13 @@ export async function regenerateSequenceDrafts(sequenceId: string, memberIds: st
  */
 export async function regenerateSequenceSubject(sequenceId: string, memberId: string, confirmedEdits: Record<string, number> = {}): Promise<RegenerateSubjectResult> {
   const me = await getCurrentBd();
-  return regenerateDraftSubject(me.id, sequenceId, memberId, {}, validConfirmations(confirmedEdits));
+  return regenerateDraftSubject(me.id, sequenceId, memberId, { adSource: fetchAdSource }, validConfirmations(confirmedEdits));
 }
 
 /** "Regenerar" in the reminder dialog (step 2 only): replaces that one draft, clears its review and approval. */
 export async function regenerateSequenceReminder(sequenceId: string, memberId: string, confirmedEdits: Record<string, number> = {}): Promise<ClientDraftBatchResult> {
   const me = await getCurrentBd();
-  return withoutReasons(await regenerateReminderDraft(me.id, sequenceId, memberId, {}, validConfirmations(confirmedEdits)));
+  return withoutReasons(await regenerateReminderDraft(me.id, sequenceId, memberId, { adSource: fetchAdSource }, validConfirmations(confirmedEdits)));
 }
 
 /** "Guardar sin aprobar". `step` 2 saves the reminder. */

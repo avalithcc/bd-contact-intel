@@ -51,8 +51,9 @@ export interface PersonConnectionSummary {
 export interface BuildPersonMessageInputArgs {
   person: PersonMessageContact;
   connection: PersonConnectionSummary | null;
-  // Recent signal.data.body text for this person (any BD's research paste
-  // or scrape) — shared, non-private data, distinct from message content.
+  // Job-ad notes for the person's company (loadPersonAdNotes -> loadPostingNotes):
+  // public posting text, shared and non-private, distinct from message content.
+  // The name is historical; it is no longer read from signal.data.body.
   signalBodies: string[];
   company: OutreachMessageCompany | null;
   senderName: string;

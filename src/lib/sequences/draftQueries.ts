@@ -6,10 +6,12 @@
  * ON CONFLICT DO NOTHING, so a draft that exists (edited or not) can only be replaced by an explicit regenerate.
  * Actions pass the signed-in BD's id; nothing here trusts the client.
  */
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { auditLog, personBdConnection, sequence, sequenceDraft, sequenceMember, signal } from "@/db/schema";
+import { auditLog, personBdConnection, sequence, sequenceDraft, sequenceMember } from "@/db/schema";
 import { getCompanyPostingsForKey } from "@/lib/hiring/queries";
+import { readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
+import { loadPersonAdNotes, type PostingTextSource } from "@/lib/outreach/personAdNotes";
 import { getSiteUrl } from "@/lib/config/siteUrl";
 import { runGenerateOutreachMessage, runGenerateOutreachSubject } from "@/lib/outreach/generateMessage";
 import type { RoleGroupKey } from "@/lib/roleGroups";
@@ -41,7 +43,6 @@ import { buildUnsubscribeUrl } from "./unsubscribeToken";
 
 const STEP = 1;
 const REMINDER_STEP = 2;
-const MAX_SIGNALS = 10;
 export const UNMAPPED_MARKET_HOLD = "unmapped_market";
 const EDITABLE: readonly string[] = REGENERABLE_STATES[1];
 // A reminder is drafted for a member whose step 1 went out and whose reminder has not: "sent". Releasing it moves the member on.
@@ -53,8 +54,14 @@ export interface DraftDeps {
   generateSubject: typeof runGenerateOutreachSubject;
   issueToken: typeof issueUnsubscribeToken;
   siteUrl: string;
+  /**
+   * Where the draft gets the company's job-ad text. The default is the stored-only read: zero network, so every looped caller (the
+   * cron's reminders, the missing-drafts batch, a multi-member regenerate, the scripts) is safe by default. Only a server action
+   * answering ONE click opts into the fetching fill (sequences/actions.ts), and it is never a parameter the client can send.
+   */
+  adSource: PostingTextSource;
 }
-const liveDeps = (): DraftDeps => ({ generate: runGenerateOutreachMessage, generateSubject: runGenerateOutreachSubject, issueToken: issueUnsubscribeToken, siteUrl: getSiteUrl() });
+const liveDeps = (): DraftDeps => ({ generate: runGenerateOutreachMessage, generateSubject: runGenerateOutreachSubject, issueToken: issueUnsubscribeToken, siteUrl: getSiteUrl(), adSource: readStoredPostingDescriptions });
 
 type Mode = "missing" | "regenerate";
 type Row = Record<string, unknown>;
@@ -92,12 +99,11 @@ async function loadFacts(bdId: string, memberId: string, sequenceId?: string) {
 }
 
 /** Everything the model may see, loaded as the signed-in owner (R6: counts and shared notes only, never messages). */
-async function loadPromptArgs(bdId: string, r: Row) {
+async function loadPromptArgs(bdId: string, r: Row, adSource: PostingTextSource) {
   const [connection] = await db
     .select({ connectedOn: personBdConnection.connectedOn, messageCount: personBdConnection.messageCount, reciprocal: personBdConnection.reciprocal, lastMessageAt: personBdConnection.lastMessageAt })
     .from(personBdConnection)
     .where(and(eq(personBdConnection.personId, r.person_id as string), eq(personBdConnection.bdId, bdId)));
-  const signals = await db.select({ data: signal.data }).from(signal).where(eq(signal.personId, r.person_id as string)).orderBy(desc(signal.createdAt)).limit(MAX_SIGNALS);
   const companyKey = r.company_key as string | null;
   return {
     person: {
@@ -110,7 +116,7 @@ async function loadPromptArgs(bdId: string, r: Row) {
       company: r.company as string | null,
     },
     connection: connection ?? null,
-    signalBodies: signals.map((s) => (s.data as { body?: string } | null)?.body?.trim()).filter((b): b is string => Boolean(b)),
+    signalBodies: await loadPersonAdNotes(companyKey, adSource),
     company: companyKey ? await getCompanyPostingsForKey(companyKey) : null,
   };
 }
@@ -120,11 +126,11 @@ async function loadPromptArgs(bdId: string, r: Row) {
  * `bdId` is the Sequence owner: loadFacts joins the Sequence on owner_bd_id, so a non-owner never gets a row here and the
  * mailbox read below is always the owner's own (R6).
  */
-async function memberDraftInput(bdId: string, r: Row, audience: ComplianceAudience, overrides: DraftLanguageOverrides, purpose: "first" | "reminder") {
+async function memberDraftInput(bdId: string, r: Row, audience: ComplianceAudience, overrides: DraftLanguageOverrides, purpose: "first" | "reminder", adSource: PostingTextSource) {
   const compliance = resolveDraftCompliance(audience, overrides);
   if (!compliance) return null;
   return buildSequenceDraftInputWithHistory(
-    [{ ...(await loadPromptArgs(bdId, r)), ...senderIdentity((r.sender_name as string) ?? "", compliance.language) }, audience, purpose, overrides, signatureWillFollow(r.signature_html as string | null)],
+    [{ ...(await loadPromptArgs(bdId, r, adSource)), ...senderIdentity((r.sender_name as string) ?? "", compliance.language) }, audience, purpose, overrides, signatureWillFollow(r.signature_html as string | null)],
     () => getRecentEmailHistory(bdId, r.person_id as string),
   );
 }
@@ -155,7 +161,7 @@ async function draftMember(bdId: string, sequenceId: string, memberId: string, m
     return "skipped";
   }
 
-  const input = audience && compliance ? await memberDraftInput(bdId, r, audience, overrides, reminder ? "reminder" : "first") : null;
+  const input = audience && compliance ? await memberDraftInput(bdId, r, audience, overrides, reminder ? "reminder" : "first", deps.adSource) : null;
   if (!audience || !compliance || !input) {
     // No audience (no location signal, or an embargoed jurisdiction): hold, do not draft. The reason is a code; the UI words it.
     await db.update(sequenceMember).set({ holdReason: UNMAPPED_MARKET_HOLD, holdAt: new Date() }).where(and(eq(sequenceMember.id, memberId), sql`${sequenceMember.holdReason} is distinct from ${UNMAPPED_MARKET_HOLD}`));
@@ -206,14 +212,15 @@ async function draftMember(bdId: string, sequenceId: string, memberId: string, m
  * The "Señales usadas" chips of the review dialog: derived from the SAME input the generator gets (buildSequenceDraftInput
  * over loadPromptArgs), never from model output and never from the card's own facts, so the chips describe what the
  * model was actually shown. Owner-only (loadFacts joins the Sequence on the owner): null for anyone else, [] when the
- * contact has no audience (a member that can have no draft). Read-only, no generator call.
+ * contact has no audience (a member that can have no draft). Read-only, no generator call: it reads the stored ad text and never
+ * fetches, so opening a dialog costs no network and writes nothing (a draft generated by a click already stored what it saw).
  */
 export async function memberDraftSignals(bdId: string, memberId: string, step: 1 | 2 = STEP): Promise<OutreachSignal[] | null> {
   const facts = await loadFacts(bdId, memberId);
   if (!facts) return null;
   if (!facts.audience) return [];
   const overrides = step === REMINDER_STEP ? pinToStep1(facts.overrides, facts.step1Language) : facts.overrides;
-  const input = await memberDraftInput(bdId, facts.r, facts.audience, overrides, step === REMINDER_STEP ? "reminder" : "first");
+  const input = await memberDraftInput(bdId, facts.r, facts.audience, overrides, step === REMINDER_STEP ? "reminder" : "first", readStoredPostingDescriptions);
   return input ? draftSignals(input) : [];
 }
 
@@ -305,7 +312,7 @@ export async function regenerateDraftSubject(
 
   const { r, audience, overrides: languageOverrides } = facts;
   const compliance = audience && resolveDraftCompliance(audience, languageOverrides);
-  const base = audience && compliance ? await memberDraftInput(bdId, r, audience, languageOverrides, "first") : null;
+  const base = audience && compliance ? await memberDraftInput(bdId, r, audience, languageOverrides, "first", overrides.adSource ?? readStoredPostingDescriptions) : null;
   if (!base) return { ok: false, error: "not_editable" };
 
   const generate = overrides.generateSubject ?? runGenerateOutreachSubject;
