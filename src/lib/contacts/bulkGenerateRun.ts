@@ -4,9 +4,17 @@ import type { GenerateOutreachMessageResult } from "@/lib/outreach/generateMessa
 
 /**
  * The bulk action runs under the /contacts page's maxDuration (300s). The gate below bounds when a draft may START, not when it
- * ends: a model call cannot be interrupted and one draft can take several calls (subject and banned-vocabulary retries).
- * Same reasoning as AUTO_PROSPECTING_BUDGET_MS (45s of a 60s route = 75%): 75% of 300s = 225s, which leaves 75s for ONE draft
- * still in flight when the deadline passes, plus the id and row reads before the loop and the response.
+ * ends. Same ratio as AUTO_PROSPECTING_BUDGET_MS (45s of a 60s route = 75%): 75% of 300s = 225s, leaving a 75s tail.
+ *
+ * What the tail really covers: one draft is up to THREE sequential model calls (1 plus SUBJECT_RETRY_ATTEMPTS = 2 in
+ * retryUntilRulesPass), each with maxOutputTokens 16000 and adaptive high-effort thinking, plus about five DB reads. Nothing
+ * bounds an individual model call: no abortSignal, no timeout.
+ *
+ * Evidence we have, not a proof: the prospecting cron runs the SAME generator with the same retries on the assumption that one
+ * full draft fits well inside 15s (45s budget of a 60s route). A 75s tail is about five times that assumption, which is why
+ * 225s is the number. It is an ASSUMPTION, not a guarantee: if one draft ever exceeds 75s the function is killed at 300s and
+ * every draft already generated in this run is lost (drafts are not persisted). A per-draft AbortSignal.timeout on the model
+ * call would turn it into a guarantee; it is deliberately out of scope here (the generator is shared with the producer).
  */
 export const BULK_GENERATE_BUDGET_MS = 225_000;
 

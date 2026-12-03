@@ -25,7 +25,7 @@ import { capBulkGenerateMessageIds, MAX_BULK_GENERATE_MESSAGES } from "@/lib/con
 import { getContactIdsForFilters, getContactListRowsByIds } from "@/lib/contacts/listQueries";
 import { resolveBulkRoleVisibility } from "@/lib/contacts/bulkTargetIds";
 import { BULK_RUN_OUT_OF_TIME, runBulkGenerate } from "@/lib/contacts/bulkGenerateRun";
-import { getDictionary }from "@/lib/i18n/server";
+import { getDictionary } from "@/lib/i18n/server";
 import { generatePersonOutreachMessage } from "@/lib/outreach/generatePersonMessage";
 import { readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
 import type { Locale } from "@/lib/i18n/locales";
