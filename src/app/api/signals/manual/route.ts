@@ -6,6 +6,7 @@ import { personIdLookupSql } from "@/lib/identity/resolveDb";
 import { resolvePersonIdLookup } from "@/lib/identity/referenceWrite";
 import { NextRequest, NextResponse } from "next/server";
 import { unstable_rethrow } from "next/navigation";
+import { MANUAL_PASTE_SOURCE } from "@/lib/outreach/personNotes";
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,8 +32,10 @@ export async function POST(req: NextRequest) {
     // createActivity/createTask (design "Reference writes"; task 4B.5) —
     // no matcher, no lock, since this never creates a person.
     const lookup = resolvePersonIdLookup({ leadId, contactId });
+    // person_id is only set when the subject resolves to a person, so a paste saved against a lead or a company with no person
+    // is never read into a draft. The person-level paste (addManualSignal, "Pegar señal" on a contact) is the covered path.
     const values = {
-      source: "manual_paste",
+      source: MANUAL_PASTE_SOURCE,
       data: { body: signalText },
       leadId: leadId || undefined,
       companyKey: companyKey || undefined,

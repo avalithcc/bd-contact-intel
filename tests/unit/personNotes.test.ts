@@ -122,3 +122,17 @@ test("wiring: both draft paths take their notes from the one shared binding, wit
   const binding = read("src/lib/outreach/personNotesDb.ts");
   assert.match(binding, /loadPersonNotes\(who, adSource, readPastedSignals\)/);
 });
+
+test("wiring: the pasted-notes SQL carries the explicit source filter and the cap (the scratch-DB test does not run in CI)", () => {
+  const binding = read("src/lib/outreach/personNotesDb.ts").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(binding, /\.where\(and\(eq\(signal\.personId, personId\), eq\(signal\.source, MANUAL_PASTE_SOURCE\)\)\)/);
+  assert.match(binding, /\.orderBy\(desc\(signal\.createdAt\)\)\s*\.limit\(MAX_PASTED_NOTES\)/);
+});
+
+test("the manual_paste literal has one spelling: both writers use MANUAL_PASTE_SOURCE", () => {
+  for (const f of ["src/lib/contacts/manualSignalDb.ts", "src/app/api/signals/manual/route.ts"]) {
+    const src = read(f).replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.match(src, /source: MANUAL_PASTE_SOURCE,/, f);
+    assert.doesNotMatch(src, /"manual_paste"/, f);
+  }
+});
