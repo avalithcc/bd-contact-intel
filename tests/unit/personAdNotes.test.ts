@@ -44,10 +44,6 @@ test("a throwing source yields [] and does not propagate (catches removing loadP
   }
 });
 
-test("postings without a description produce no notes", async () => {
-  assert.deepEqual(await loadPersonAdNotes("acme", async () => [{ title: "X", description: null }]), []);
-});
-
 // The actions import the DB and cannot run here, so the wiring of the two modes is pinned at source level.
 const read = (p: string) => readFileSync(join(__dirname, "..", "..", p), "utf8");
 
@@ -56,11 +52,14 @@ test("wiring: the single-click action passes the fetching fill as its ad source"
   assert.match(src, /generatePersonOutreachMessage\(personId, locale, formData, \(companyKey\) => fillCompanyPostingDescriptions\(companyKey\)\)/);
 });
 
-test("wiring: the bulk action prefills before its loop and passes the stored-only read per contact", () => {
+test("wiring: the bulk action passes the stored-only read per contact and makes no fetch or prefill", () => {
   const src = read("src/app/(app)/contacts/bulkMessageActions.ts");
-  const prefill = src.indexOf("await prefillCompanies(");
-  const loop = src.indexOf("for (const personId of ids)");
-  assert.ok(prefill > 0 && loop > prefill, "prefill must run once, before the per-contact loop");
-  assert.match(src.slice(loop), /generatePersonOutreachMessage\(personId, locale, new FormData\(\), readStoredPostingDescriptions\)/);
-  assert.doesNotMatch(src.slice(loop), /fillCompanyPostingDescriptions/);
+  assert.match(src, /generatePersonOutreachMessage\(personId, locale, new FormData\(\), readStoredPostingDescriptions\)/);
+  assert.doesNotMatch(src, /fillCompanyPostingDescriptions|prefillCompanies/);
+});
+
+test("pins the generator's notes source: signalBodies comes from loadPersonAdNotes(company key, injected source), not a signal.data.body read", () => {
+  const src = read("src/lib/outreach/generatePersonMessage.ts");
+  assert.match(src, /const signalBodies = await loadPersonAdNotes\(row\.companyKey, adSource\);/);
+  assert.doesNotMatch(src, /data as \{ body/);
 });

@@ -26,8 +26,7 @@ import { getContactIdsForFilters, getContactListRowsByIds } from "@/lib/contacts
 import { resolveBulkRoleVisibility } from "@/lib/contacts/bulkTargetIds";
 import { getDictionary } from "@/lib/i18n/server";
 import { generatePersonOutreachMessage } from "@/lib/outreach/generatePersonMessage";
-import { fillCompanyPostingDescriptions, readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
-import { PREFILL_BUDGET_MS, prefillCompanies } from "@/lib/prospecting/prefill";
+import { readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
 import type { Locale } from "@/lib/i18n/locales";
 import type { GenerateOutreachMessageResult } from "@/app/(app)/outreach/actions";
 import type { ContactFilters } from "@/lib/contacts/viewFilters";
@@ -85,12 +84,11 @@ export async function bulkGenerateMessagesAction(
   const rows = ids.length ? await getContactListRowsByIds(ids, dict) : [];
   const rowById = new Map(rows.map((row) => [row.id, row]));
 
-  // Job-ad text is fetched ONCE for the batch, under one wall-clock budget, so the added network time does not scale with the number
-  // of contacts (a dead board re-fetches on every fill: negative results are not cached). The loop then reads stored text only.
-  const clock = () => Date.now();
-  const companyKeys = rows.map((r) => r.companyKey).filter((k): k is string => Boolean(k));
-  await prefillCompanies(companyKeys, (k) => fillCompanyPostingDescriptions(k), clock() + PREFILL_BUDGET_MS, clock);
-
+  // Job-ad text is read from STORAGE only: the bulk path adds no network time. This request already carries up to 25 sequential AI
+  // calls and its page sets no maxDuration, so a fetch phase here would bet on headroom nobody measured. The trade-off: a company whose
+  // postings have no stored description gets no ad text in a bulk draft (the generic email, exactly as before). The companies that
+  // matter are prefilled by the daily auto run; a BD who wants the ad text for any other one drafts a single contact, and that
+  // path fetches it and stores it for everyone after.
   const results: BulkGenerateMessageResult[] = [];
   for (const personId of ids) {
     const row = rowById.get(personId);
