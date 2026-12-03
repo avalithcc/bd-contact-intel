@@ -85,6 +85,11 @@ import styles from "./page.module.css";
 import { SubmitButton } from "@/components/forms/SubmitButton";
 
 export const dynamic = "force-dynamic";
+// This page hosts the bulk "Generar mensajes" server action (up to 25 sequential model calls), and a server action inherits
+// its host page's maxDuration. 300 is what the admin pages already use, so the plan allows it. Explicit because the platform
+// default depends on whether Fluid compute is on (300s with it, 15s without). The loop itself is budgeted below this ceiling
+// (BULK_GENERATE_BUDGET_MS in src/lib/contacts/bulkGenerateRun.ts).
+export const maxDuration = 300;
 
 const PAGE_SIZE = 50;
 

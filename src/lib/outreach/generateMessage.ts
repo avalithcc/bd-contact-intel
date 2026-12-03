@@ -79,7 +79,7 @@ export type GenerateOutreachMessageResult =
     }
   | {
       ok: false;
-      errorKey: "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary";
+      errorKey: "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "runOutOfTime";
     };
 
 /**
