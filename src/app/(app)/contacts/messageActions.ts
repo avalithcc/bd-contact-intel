@@ -9,15 +9,17 @@
  * (src/lib/outreach/personMessageInput.ts) — so it works for ANY person,
  * including a teammate-only Contact the calling BD has no
  * `person_bd_connection` row for. Never reads message content (R6): only
- * the calling BD's own connection counts/dates and shared `signal.data.body`
- * research notes feed the prompt.
+ * the calling BD's own connection counts/dates and the company's job-ad text
+ * (job_posting descriptions) feed the prompt.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { person, personBdConnection, signal } from "@/db/schema";
+import { person, personBdConnection } from "@/db/schema";
 import { getCurrentBd } from "@/lib/queries";
 import { getRecentEmailHistory } from "@/lib/outreach/queries";
 import { getCompanyPostingsForKey } from "@/lib/hiring/queries";
+import { fillCompanyPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
+import { loadPostingNotes } from "@/lib/outreach/postingNotes";
 import { signatureWillFollow } from "@/lib/signature/compose";
 import { buildPersonMessageInput } from "@/lib/outreach/personMessageInput";
 import { withEmailHistory } from "@/lib/outreach/emailHistory";
@@ -28,9 +30,6 @@ import { isMessageLanguage, type MessageLanguage } from "@/lib/outreach/messageL
 import { isOutreachChannel, DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
 
 export type { GenerateOutreachMessageResult };
-
-// Same budget as draftLeadEmailAction's signal fetch (src/app/leads/actions.ts).
-const MAX_SIGNALS = 10;
 
 /**
  * Bound with (personId, locale) from the client (see QuickActions.tsx /
@@ -72,15 +71,13 @@ export async function generatePersonOutreachMessageAction(
     .from(personBdConnection)
     .where(and(eq(personBdConnection.personId, personId), eq(personBdConnection.bdId, me.id)));
 
-  const signalRows = await db
-    .select({ data: signal.data })
-    .from(signal)
-    .where(eq(signal.personId, personId))
-    .orderBy(desc(signal.createdAt))
-    .limit(MAX_SIGNALS);
-  const signalBodies = signalRows
-    .map((r) => (r.data as { body?: string } | null)?.body?.trim())
-    .filter((b): b is string => Boolean(b));
+  // Job-ad text for the prompt. fillCompanyPostingDescriptions, NOT readStoredPostingDescriptions: the manual path has no
+  // prefill step (prefill only runs inside the auto run, for the companies it planned), so a stored-only read returns empty
+  // notes for any company the auto run never touched. The fill's fetches run concurrently under a 4s timeout, so the worst
+  // case here is about one 4s wait, and it persists what it fetched so the next draft pays nothing. loadPostingNotes swallows
+  // every failure and returns [], so the ad text can never fail a draft.
+  const companyKey = row.companyKey;
+  const signalBodies = companyKey ? await loadPostingNotes(() => fillCompanyPostingDescriptions(companyKey)) : [];
 
   const company = row.companyKey ? await getCompanyPostingsForKey(row.companyKey) : null;
 
