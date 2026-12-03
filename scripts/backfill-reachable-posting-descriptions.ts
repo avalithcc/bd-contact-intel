@@ -1,6 +1,6 @@
 /**
  * One-off backfill: fetch and store the job-ad text for the companies the outreach
- * producer can actually write to, so a draft stops being generic for lack of data.
+ * producer can write to, so a draft stops being generic for lack of data.
  *
  * WHY THIS EXISTS. The draft path fills descriptions lazily, and only for the
  * companies a run planned (AUTO_PROSPECTING_DAILY_CAP, 4/day). Measured on
@@ -9,86 +9,100 @@
  * #502-#509 cannot apply to a company whose postings have no text, so coverage —
  * not the prompt — was the binding constraint on draft quality.
  *
- * SCOPE. Exactly the postings the draft path would read: the newest
- * MAX_POSTINGS_PER_COMPANY per company, open and fresh (openFreshPostingSql).
- * The gate is the producer's own `verifiedLeaderAtSql`, imported rather than
- * restated, so this script cannot drift from who the producer will write to.
+ * SCOPE. Which POSTINGS get text is never decided here: both the count and the
+ * fetch go through the draft path's own selector (readStoredPostingDescriptions
+ * and fillCompanyPostingDescriptions, which share selectCompanyPostings). An
+ * earlier version of this script re-derived that window in SQL and got it wrong
+ * twice over — it ordered by `posted_at` where the selector orders by
+ * `coalesce(posted_at, first_seen), id`, and it never filtered `is_it`, so
+ * non-IT postings could fill the window and mask IT ones that had no text. That
+ * silently SKIPPED companies whose real window had gaps. Never restate the
+ * window; ask the selector.
  *
- * COST. Only Greenhouse URLs are fetchable here (fetchGreenhousePostingDescription
- * rejects every other host); Lever, Ashby and Teamtailor arrive in bulk at sync
- * time instead, and self-hosted career sites are out of reach. Fetches run
- * concurrently per company with a 4s timeout each, and the UPDATE is guarded by
- * `description is null`, so a concurrent fill is never overwritten.
+ * Which COMPANIES are in scope is the producer's gate — `verifiedLeaderAtSql`
+ * plus a live fresh IT posting at a known company — imported, not restated. It
+ * is deliberately a SUPERSET of what the planner will draft: the serviceable
+ * market gate (plan.ts, `no_serviceable_market`) is NOT applied here, because a
+ * company that fails it today can pass it tomorrow when a US or LATAM posting
+ * appears, and stored text costs nothing to keep.
+ *
+ * COST. Only Greenhouse URLs are fetchable (fetchGreenhousePostingDescription
+ * rejects every other host before making a request, so a non-Greenhouse posting
+ * costs nothing); Lever, Ashby and Teamtailor arrive in bulk at sync time, and
+ * self-hosted careers sites are out of reach. A posting that already has text is
+ * never re-fetched, so a re-run is cheap. A Greenhouse 404 is NOT cached and
+ * costs one request on every run.
  *
  * Usage:
  *   npx tsx --env-file=.env scripts/backfill-reachable-posting-descriptions.ts
  *   npx tsx --env-file=.env scripts/backfill-reachable-posting-descriptions.ts --execute
+ *   npx tsx --env-file=.env scripts/backfill-reachable-posting-descriptions.ts --execute --limit=10
  *
- * The default is a dry run: it reports what is missing and makes NO request.
+ * The default is a dry run: it reads stored text and makes NO request.
  */
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { verifiedLeaderAtSql } from "@/lib/prospecting/producer";
 import { openFreshPostingSql } from "@/lib/hiring/openPosting";
-import { fillCompanyPostingDescriptions, MAX_POSTINGS_PER_COMPANY } from "@/lib/hiring/postingDescriptionFill";
+import { fillCompanyPostingDescriptions, readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
 
 type Row = Record<string, unknown>;
 
-async function reachableCompanies(): Promise<Array<{ key: string; missing: number; total: number }>> {
+/** The producer's own gate (producer.ts): a reachable leader, a live fresh IT posting, a known company. */
+async function reachableCompanies(): Promise<string[]> {
   const r = await db.execute<Row>(sql`
-    with reachable as (
-      select distinct jp.company_key
-      from job_posting jp
-      where ${openFreshPostingSql("jp")}
-        and exists (select 1 from person p where ${verifiedLeaderAtSql("p", "jp.company_key")})
-    ),
-    ranked as (
-      select jp.company_key, jp.description,
-             row_number() over (partition by jp.company_key order by jp.posted_at desc nulls last) as rn
-      from job_posting jp
-      join reachable r on r.company_key = jp.company_key
-      where ${openFreshPostingSql("jp")}
-    )
-    select company_key,
-           count(*) filter (where description is null) as missing,
-           count(*) as total
-    from ranked
-    where rn <= ${MAX_POSTINGS_PER_COMPANY}
-    group by company_key
-    having count(*) filter (where description is null) > 0
-    order by count(*) filter (where description is null) desc, company_key
+    select distinct jp.company_key
+    from job_posting jp
+    where ${openFreshPostingSql("jp")}
+      and jp.is_it = true
+      and exists (select 1 from company c where c.company_key = jp.company_key)
+      and exists (select 1 from person p where ${verifiedLeaderAtSql("p", "jp.company_key")})
+    order by 1
   `);
-  return (r as unknown as Row[]).map((x) => ({
-    key: String(x.company_key),
-    missing: Number(x.missing),
-    total: Number(x.total),
-  }));
+  return (r as unknown as Row[]).map((x) => String(x.company_key));
+}
+
+function parseLimit(): number {
+  const arg = process.argv.find((a) => a.startsWith("--limit="));
+  const n = arg ? Number.parseInt(arg.slice("--limit=".length), 10) : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? n : Number.POSITIVE_INFINITY;
 }
 
 async function main() {
   const execute = process.argv.includes("--execute");
-  const companies = await reachableCompanies();
-  const missing = companies.reduce((a, c) => a + c.missing, 0);
-  console.log(`${companies.length} companies with missing ad text, ${missing} postings in scope`);
+  const limit = parseLimit();
+  const all = await reachableCompanies();
+  const keys = Number.isFinite(limit) ? all.slice(0, limit) : all;
+  console.log(`${all.length} reachable companies${keys.length < all.length ? `, taking ${keys.length} (--limit)` : ""}`);
 
   if (!execute) {
-    for (const c of companies.slice(0, 15)) console.log(`  ${c.key.padEnd(34)} ${c.missing}/${c.total} missing`);
-    if (companies.length > 15) console.log(`  ... and ${companies.length - 15} more`);
-    console.log("\nDRY RUN — no request made. Re-run with --execute to fetch and store.");
+    let missing = 0;
+    let gapped = 0;
+    for (const key of keys) {
+      // The selector itself, one SELECT, no request: the true window the prompt reads.
+      const rows = await readStoredPostingDescriptions(key);
+      const none = rows.filter((p) => p.description === null).length;
+      if (none > 0) {
+        gapped += 1;
+        missing += none;
+        console.log(`  ${key.padEnd(34)} ${none}/${rows.length} without text`);
+      }
+    }
+    console.log(`\nDRY RUN — no request made. ${gapped} companies with gaps, ${missing} postings without text.`);
     return;
   }
 
   let fetched = 0;
   let stillMissing = 0;
-  for (const c of companies) {
-    const out = await fillCompanyPostingDescriptions(c.key);
+  for (const key of keys) {
+    const out = await fillCompanyPostingDescriptions(key);
     const got = out.filter((p) => p.fetched).length;
     const none = out.filter((p) => p.description === null).length;
     fetched += got;
     stillMissing += none;
-    console.log(`  ${c.key.padEnd(34)} +${got} fetched, ${none} still without text`);
+    if (got > 0 || none > 0) console.log(`  ${key.padEnd(34)} +${got} fetched, ${none} still without text`);
   }
-  console.log(`\nfetched=${fetched}  still_without_text=${stillMissing}  (of ${missing} missing)`);
+  console.log(`\nfetched=${fetched}  still_without_text=${stillMissing}`);
 }
 
 main().then(() => process.exit(0)).catch((e) => {
