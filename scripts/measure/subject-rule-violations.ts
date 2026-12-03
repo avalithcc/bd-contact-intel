@@ -18,6 +18,14 @@ function label(v: SubjectViolation): string {
       return "too_long";
     case "names_avalith":
       return "names_avalith";
+    case "topic_too_long":
+      return "topic_too_long";
+    case "wrong_shape":
+      return `wrong_shape:${v.detail}`;
+    case "wrong_company":
+      return "wrong_company";
+    case "avalith_outside_header":
+      return "avalith_outside_header";
     case "names_sender":
       return "names_sender";
     case "asks_a_question":

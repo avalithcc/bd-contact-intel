@@ -2,7 +2,7 @@ import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { OpenPosting } from "@/lib/hiring/queries";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { OutreachChannel } from "@/lib/outreach/channel";
-import { SUBJECT_MAX_CHARS, SUBJECT_TARGET_MIN_CHARS, bannedVocabularyPromptLine } from "@/lib/outreach/subjectRules";
+import { SUBJECT_HEADER_PREFIX, SUBJECT_MAX_CHARS, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_NO_HEADER_TARGET_MIN_CHARS, SUBJECT_TOPIC_MAX_CHARS, SUBJECT_TOPIC_TARGET_MIN_CHARS, bannedVocabularyPromptLine } from "@/lib/outreach/subjectRules";
 
 // Cap on how many open-role titles get fed into the prompt — a company with
 // hundreds of postings would otherwise blow past a reasonable prompt size
@@ -358,52 +358,60 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   if (language === "es") {
     return isEmail
       ? `Reference style (do not copy verbatim, tone example only, in Spanish, for a FIRST email with no prior history):
-{"subject": "Perfiles Staff en Card, Fraud e Identity", "body": "Hola Gonzalo,\\n\\nLeí con atención las cuatro búsquedas abiertas de Affirm en Card, Fraud, Identity y Payments. Todas son Staff o Lead, y tres aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al suyo, podría trabajar mientras sus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
+{"subject": "Avalith <-> Affirm: Perfiles Staff en Card", "body": "Hola Gonzalo,\\n\\nLeí con atención las cuatro búsquedas abiertas de Affirm en Card, Fraud, Identity y Payments. Todas son Staff o Lead, y tres aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al suyo, podría trabajar mientras sus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
       : `Reference style (do not copy verbatim, this is a tone example only, in Spanish, for a FIRST outreach with no prior history):
 "Hola Gonzalo, un gusto saludarte. Soy ${signOff}. Leí las búsquedas de Affirm en Card, Fraud e Identity: todas son Staff o Lead y varias aclaran que el rol es práctico, no de gestión. Es una búsqueda de dueños técnicos, no se terceriza, así que no te voy a proponer eso. Lo que las descripciones sí mencionan son integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades: un frente definido en el que un equipo dedicado nuestro podría trabajar. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
   }
   return isEmail
     ? `Reference style (do not copy verbatim, tone example only, in English, for a FIRST email with no prior history):
-{"subject": "Staff-level roles in Card, Fraud and Identity", "body": "Hi Gonzalo,\\n\\nI read Affirm's four open searches across Card, Fraud, Identity and Payments closely. Every one is Staff or Lead level, and three say outright that the role is hands-on rather than people management. That is less a search for extra hands than for technical owners, and that profile is not something you outsource, so I am not going to propose it.\\n\\nWhat the descriptions do keep returning to is something different: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined workstream a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
+{"subject": "Avalith <-> Affirm: Staff roles in Card", "body": "Hi Gonzalo,\\n\\nI read Affirm's four open searches across Card, Fraud, Identity and Payments closely. Every one is Staff or Lead level, and three say outright that the role is hands-on rather than people management. That is less a search for extra hands than for technical owners, and that profile is not something you outsource, so I am not going to propose it.\\n\\nWhat the descriptions do keep returning to is something different: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined workstream a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
     : `Reference style (do not copy verbatim, this is a tone example only, in English, for a FIRST outreach with no prior history):
 "Hi Gonzalo, good to meet you. I'm ${signOff}. I read Affirm's open roles across Card, Fraud and Identity: all are Staff or Lead level and several say the role is hands-on, not management. That is a search for technical owners, which is not something you outsource, so I won't pitch that. What the ads do keep mentioning is integrations with processors and identity providers, each with its own APIs and quirks: a defined workstream a dedicated team of ours could work on. Open to a 15-minute chat next week?"`;
 }
 
-// The subject decides whether the email is opened, and the previous one-clause rule produced one template: 11 of 24 live
-// subjects were "Capacidad senior ... para tu equipo", all describing what WE sell. The shapes below are the owner's chosen
-// style. The examples are anchored on Affirm, the company the exemplars already use, and must never name a real prospect:
+// The subject decides whether the email is opened. FORMAT, owner decision of 2026-12-03: every subject is
+// "Avalith <-> {their company}: {topic}", reversing his 2026-11-17 noun-fragment call and the "NEVER name Avalith"
+// line; see subjectRules.ts, which also ENFORCES this shape. Do not restore the old wording.
+// The examples are anchored on Affirm, the company the exemplars already use, and must never name a real prospect:
 // rules 5 and 10 forbid inventing client names, and a name listed here could leak into a body as if it were a client.
-// Joined as sub-bullets, the shape rule 13 already uses for a multi-part rule: nine constraints run together as one
-// paragraph of prose are followed noticeably worse than nine separated ones, and the subject is the whole point here.
-const SUBJECT_RULE = [
-  'The "subject" decides whether the email is opened. It is about the RECIPIENT\'S company and situation, never about Avalith or what Avalith sells:',
-  `Length: ${SUBJECT_TARGET_MIN_CHARS}-50 characters, never over ${SUBJECT_MAX_CHARS}. Over ${SUBJECT_MAX_CHARS} is rejected and regenerated.`,
-  // Owner's decision 2026-11-17. The previous wording ("name the recipient's company or their situation") plus a
-  // headline-shaped example produced subjects like "Getnet abre backend y Salesforce en LATAM y España": a news
-  // bulletin ABOUT the reader, in the third person, which he found strange to receive. A fragment names the same
-  // facts without making the company act, and it is the one of the three shapes he picked.
-  "It is a NOUN FRAGMENT naming what they are hiring for, drawn from the hiring data or the research notes (something specific the ads revealed): no verb with their company as its subject, no question, no sentence. Write \"Backend y Salesforce en LATAM y España\", never \"Getnet abre backend y Salesforce en LATAM\".",
-  "Never write the recipient's company as the subject of a verb: a headline about them reads as a newsletter, not as an email written to them. Naming the company is fine when it does not act (\"Flybondi: una pregunta sobre ingeniería\").",
-  "NEVER name Avalith, and never name the sender, in the subject.",
+// Joined as sub-bullets, the shape rule 13 already uses for a multi-part rule: constraints run together as one
+// paragraph of prose are followed noticeably worse than separated ones, and the subject is the whole point here.
+const SUBJECT_RULE_WITH_HEADER = [
+  'The "subject" decides whether the email is opened. It has ONE fixed shape, and the header is written for you, not chosen by you:',
+  `The subject is exactly: ${SUBJECT_HEADER_PREFIX}{their company}: {topic}. The header "${SUBJECT_HEADER_PREFIX}{their company}: " is mandatory and always the same: their company is the name on the Company line, copied as it is written there. You choose only the topic.`,
+  `Avalith must not appear anywhere after the header: not in the company segment, not in the topic. Never name the sender in the subject either.`,
+  `The topic is at most ${SUBJECT_TOPIC_MAX_CHARS} characters (aim for ${SUBJECT_TOPIC_TARGET_MIN_CHARS}-${SUBJECT_TOPIC_MAX_CHARS}) and the whole subject is never over ${SUBJECT_MAX_CHARS}. Over either is rejected and regenerated.`,
+  "The topic names what they are hiring for or the support you would give around it, drawn from the hiring data or the research notes. It is not a question and not a sentence describing an offer.",
+  "Never start the topic with the recipient's company as the subject of a verb: a headline about them reads as a newsletter, not as an email written to them.",
   // Generated from SUBJECT_BANNED_PHRASES so the list the model is told and the list enforced after generation cannot
   // drift. They were separate before, and the enforcement half simply did not exist.
   bannedVocabularyPromptLine(),
-  'It is not a sentence describing an offer: no "X para tu equipo", no "X para <company>".',
-  "If no hiring data is available, use the recipient's company name and the contact's own area. If the company name is also not on file, write from the contact's role and area alone — never fall back to Avalith's name.",
-  "Sentence case: no title case, no emoji, no ALL CAPS, no exclamation marks. Correct accents and spelling (\"ingeniería\", not \"ingenieria\").",
-  // Every example must itself obey the 35-50 rule above: the model copies shapes, so a 31-character example teaches
-  // 31-character subjects whatever the rule says.
-  // The model COPIES SHAPES, as the note above says, and the first example here used to be "Affirm suma backend en Card
-  // y Fraud" - company plus a conjugated verb. That single example taught every headline subject the owner complained
-  // about; the rule text was not the problem. Every example below is a fragment, and the bad shape is now named as bad.
-  'Shape examples, for a company called Affirm (shape only, never reuse them verbatim): "Backend en Card y Fraud, sin pisar a RRHH", "Los roles de Identity y Payments: otra vía", "Backend y Salesforce en LATAM y España".',
-  'NEVER this shape: "Affirm suma backend en Card y Fraud". The company acts, so it reads as news about them.',
+  "If no hiring data is available, write the topic from the contact's own area. If the company name is not on file, write the header's company segment from the contact's area instead - never invent a company name and never put Avalith's name there.",
+  "Sentence case in the topic: no title case, no emoji, no ALL CAPS, no exclamation marks. Correct accents and spelling (\"ingeniería\", not \"ingenieria\").",
+  // The model COPIES SHAPES: every example below follows the mandatory header and keeps its topic within the limit, so the
+  // examples do not teach a longer topic than the rule allows.
+  `Shape examples, for a company called Affirm (shape only, never reuse them verbatim): "${SUBJECT_HEADER_PREFIX}Affirm: Backend en Card y Fraud", "${SUBJECT_HEADER_PREFIX}Affirm: Apoyo en los equipos IT", "${SUBJECT_HEADER_PREFIX}Affirm: Identity y Payments".`,
 ].join("\n   - ");
+
+// The branch is RENDERED, not left for the model to infer: with no company name on file there is nothing for the header
+// to relate Avalith to, and a model asked to fill that slot invents one. This is the guidance that applied before the
+// 2026-12-03 header decision, kept for those contacts (see validateSubject for the numbers). Avalith is never named.
+const SUBJECT_RULE_NO_COMPANY = [
+  'The "subject" decides whether the email is opened. No company name is on file for this recipient, so the subject has NO "Avalith <->" header: write it from the contact\'s role and area alone.',
+  `Length: ${SUBJECT_NO_HEADER_TARGET_MIN_CHARS}-50 characters, never over ${SUBJECT_NO_HEADER_MAX_CHARS}. Over ${SUBJECT_NO_HEADER_MAX_CHARS} is rejected and regenerated.`,
+  "NEVER name Avalith, and never name the sender, in the subject. Never invent a company name.",
+  bannedVocabularyPromptLine(),
+  "It is a short neutral phrase about the contact's role or area, drawn from the hiring data or the research notes when they exist: not a question, not a sentence describing an offer, and no verb with an invented company as its subject.",
+  "Sentence case: no title case, no emoji, no ALL CAPS, no exclamation marks. Correct accents and spelling (\"ingeniería\", not \"ingenieria\").",
+].join("\n   - ");
+
 
 export function buildOutreachMessagePrompt(
   input: BuildOutreachMessagePromptInput,
 ): OutreachMessagePrompt {
   const { contact, company, history, historySource = "linkedin", notes = [], senderName, senderTitle, language, channel, purpose = "first", signatureFollows = false, subjectOnly } = input;
+  // Same precedence as summarizeHiring and as subjectRuleOptions (generateMessage.ts): all three must agree on whether a name exists.
+  const subjectRule = nonBlank(company?.displayName) ?? nonBlank(contact.companyName) ? SUBJECT_RULE_WITH_HEADER : SUBJECT_RULE_NO_COMPANY;
   const fullName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
   const firstName = contact.firstName || fullName;
   /**
@@ -455,10 +463,10 @@ export function buildOutreachMessagePrompt(
   const outputFormatRule = !isEmail
     ? "Return ONLY the message text — no preamble, no explanation, no markdown, no quotation marks around it."
     : subjectOnly
-      ? `Return ONLY a JSON object with exactly ONE string field, "subject" — no markdown, no code fences, no preamble or explanation outside the JSON, and no "body" field. The body is ALREADY WRITTEN and appears at the end of this prompt; it will be sent exactly as it stands. Write a subject that fits THAT body: never promise something it does not say.\n   ${SUBJECT_RULE}`
+      ? `Return ONLY a JSON object with exactly ONE string field, "subject" — no markdown, no code fences, no preamble or explanation outside the JSON, and no "body" field. The body is ALREADY WRITTEN and appears at the end of this prompt; it will be sent exactly as it stands. Write a subject that fits THAT body: never promise something it does not say.\n   ${subjectRule}`
       // "body" is described BEFORE the subject sub-bullets: a trailing clause after a bullet list reads as part of the
       // last bullet, which would attach the body's plain-text rule to the subject's shape examples.
-      : `Return ONLY a JSON object with exactly two string fields, "subject" and "body" — no markdown, no code fences, no preamble or explanation outside the JSON. "body" is plain text (no markdown), the message itself, ending with ${omitSignOff ? "the closing ask" : "the sign-off"}.\n   ${SUBJECT_RULE}`;
+      : `Return ONLY a JSON object with exactly two string fields, "subject" and "body" — no markdown, no code fences, no preamble or explanation outside the JSON. "body" is plain text (no markdown), the message itself, ending with ${omitSignOff ? "the closing ask" : "the sign-off"}.\n   ${subjectRule}`;
 
   const signOffRule = omitSignOff
     ? "Do NOT sign off. Do not write any closing name, title or company line, and do not add a closing salutation such as \"Saludos\" or \"Best regards\": the sender's signature block is appended automatically below the body, so a name line would duplicate it. End the body with the closing ask."
