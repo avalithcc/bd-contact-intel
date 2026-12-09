@@ -20,6 +20,12 @@
  * It writes nothing. The output is meant to be READ: a company with one corporate domain across several people is
  * safe to backfill, one with two needs a human, and one with none stays blocked and should stay blocked.
  *
+ * THE FAILURE THIS CANNOT DETECT: a person assigned to company A whose address is at company B - a contractor, a
+ * staffing agency, or a row whose employer was never corrected. That address is corporate, so it survives the FREE
+ * filter, and if it is the only one it prints in the "safe to backfill" bucket with full confidence. The single-
+ * evidence count is printed next to every row for exactly this reason: `1p` means one person's address decided a
+ * company's domain, and that is a fact to check, not a result to accept.
+ *
  * GUARD SCOPE: the read-only guard covers the one connection it is set on, not the pool; every read here is
  * sequential and issues no write.
  *
@@ -32,9 +38,18 @@ import { openPostingSql } from "@/lib/hiring/openPosting";
 
 /** Personal mailbox providers: an address here says nothing about where the person works. */
 const FREE = [
-  "gmail.com", "hotmail.com", "outlook.com", "yahoo.com", "yahoo.com.ar", "live.com", "icloud.com",
-  "me.com", "aol.com", "protonmail.com", "proton.me", "msn.com", "gmx.com", "yandex.com",
-  "hotmail.com.ar", "hotmail.es", "yahoo.es", "terra.com.br", "uol.com.br", "bol.com.br",
+  "gmail.com", "hotmail.com", "outlook.com", "yahoo.com", "live.com", "icloud.com",
+  "me.com", "aol.com", "protonmail.com", "proton.me", "msn.com", "gmx.com", "gmx.net", "yandex.com",
+  "mail.com", "zoho.com",
+  // Country variants. These are the dangerous ones to omit in a LATAM file: a single person on yahoo.com.mx was
+  // enough to print their employer in the "ONE domain (safe to backfill)" bucket, which is the bucket a human
+  // trusts without re-reading.
+  "yahoo.com.ar", "yahoo.com.br", "yahoo.com.mx", "yahoo.es", "yahoo.co.uk",
+  "hotmail.com.ar", "hotmail.com.br", "hotmail.com.mx", "hotmail.es", "hotmail.co.uk",
+  "outlook.com.ar", "outlook.com.br", "outlook.es",
+  "live.com.ar", "live.com.mx", "live.com.pt",
+  "terra.com.br", "uol.com.br", "bol.com.br", "ig.com.br", "globo.com",
+  "fibertel.com.ar", "speedy.com.ar", "arnet.com.ar", "prodigy.net.mx",
 ];
 
 type Row = { company_key: string; display_name: string; open_roles: number; email_domain: string; people: number };

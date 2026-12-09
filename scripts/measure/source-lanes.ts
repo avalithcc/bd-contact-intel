@@ -16,8 +16,16 @@
  *  - people       : rows that survive the merge rule (`merged_into_id is null`). A merged-away row is hidden from
  *                   every read (design D6), so counting it would inflate every lane.
  *  - with_email   : has an address at all. Without one the row cannot enter outreach, whatever else it has.
- *  - mailable     : email_status is not 'bounced' AND the address is not suppressed. This is the population the send
- *                   path will actually accept, so it is the honest denominator for "reachable".
+ *  - mailable     : email_status is not 'bounced' AND neither the address nor its domain is suppressed. The
+ *                   suppression half is spelled EXACTLY as the send path spells it (src/lib/sequences/rosterQuery.ts
+ *                   and pickerQuery.ts): `kind = 'address'` matched on email_normalized, or `kind = 'domain'`
+ *                   matched on its domain part. An earlier version of this file asked for `kind = 'email'`, a value
+ *                   no writer or reader of email_suppression has ever used, so the `not exists` was always true and
+ *                   this column silently meant "with_email minus bounced" while claiming to mean more. Only 5
+ *                   suppression rows existed at the time, so no reported figure moved - which is luck, not a check.
+ *                   It is still NOT the full roster gate: the send path also refuses `email_source =
+ *                   'pattern_inferred'` unless verified, and filters on client status. This is a reachability
+ *                   ceiling, not a send forecast.
  *  - owned        : owner_bd_id is not null. The drafting consumer requires an owner, so an unowned person is
  *                   draftable only after someone claims it - the gap that cost 9 companies before (see
  *                   [[producer-gate-is-not-the-draft-gate]]).
@@ -57,7 +65,8 @@ async function main() {
                  and coalesce(p.email_status, '') <> 'bounced'
                  and not exists (
                    select 1 from email_suppression es
-                   where es.kind = 'email' and lower(es.value) = p.email_normalized
+                   where (es.kind = 'address' and es.value = p.email_normalized)
+                      or (es.kind = 'domain' and es.value = split_part(p.email_normalized, '@', 2))
                  )
              )::int as mailable,
              count(*) filter (where p.owner_bd_id is not null)::int as owned,

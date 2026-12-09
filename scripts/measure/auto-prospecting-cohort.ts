@@ -39,7 +39,10 @@ type Row = {
 async function main() {
   const r = await db.execute<Row>(sql`
     select p.company_key, sm.state,
-           (sd.approved_at is not null) as approved,
+           exists (
+             select 1 from sequence_draft sd
+             where sd.sequence_member_id = sm.id and sd.approved_at is not null
+           ) as approved,
            sm.sent_at, sm.replied_at,
            (
              select count(*)::int from email_message em
@@ -49,9 +52,15 @@ async function main() {
     from prospect_draft pd
     join sequence_member sm on sm.id = pd.sequence_member_id
     join person p on p.id = sm.person_id
-    left join sequence_draft sd on sd.sequence_member_id = sm.id
     where pd.outcome = 'drafted' and pd.created_at >= ${COHORT_FROM}::date
-    order by pd.created_at
+    -- ONE ROW PER MEMBER, which is what every count below assumes. Two joins used to multiply it: sequence_draft
+    -- is unique on (member, step), so a member with a step-2 draft produced two rows, and prospect_draft is
+    -- unique per SIGNAL, so one member reached from two signals produced two more. Every printed figure - drafts,
+    -- sent, replied, inbound - was therefore a row count wearing the label "personas". The approved flag moved
+    -- into an EXISTS for the same reason, and now reads "a human approved at least one step".
+    -- NO BACKTICKS IN HERE: this is a JS template literal, so a backtick closes it. See [[sql-comment-backticks]].
+    group by sm.id, p.company_key
+    order by min(pd.created_at)
   `);
   const rows = r as unknown as Row[];
   if (rows.length === 0) {
@@ -68,12 +77,16 @@ async function main() {
   console.log(`  aprobados por un humano:    ${rows.filter((x) => x.approved).length}`);
   console.log(`  ENVIADOS:                   ${sent.length}`);
   console.log(`  respondieron (replied_at):  ${replied.length}`);
-  console.log(`  inbound posterior al envío: ${inbound.length}   <- control independiente`);
+  console.log(`  inbound posterior al envío: ${inbound.length}   <- control independiente, NO una respuesta humana`);
 
   if (inbound.length !== replied.length) {
     console.log(`\n  DISCREPANCIA: ${inbound.length} personas tienen inbound posterior al envío y ${replied.length} tienen replied_at.`);
-    console.log(`  replied_at sólo puede quedarse corto (un inbound desde una dirección que no tenemos se descarta antes de poder`);
-    console.log(`  matchear al miembro). Revisar antes de citar cualquiera de los dos números.`);
+    console.log(`  Los dos números pueden fallar, en direcciones opuestas, y ninguno es la verdad:`);
+    console.log(`  - replied_at se queda CORTO: un inbound desde una dirección que no tenemos se descarta antes de poder`);
+    console.log(`    matchear al miembro.`);
+    console.log(`  - el control se PASA DE LARGO: cuenta cualquier email_message entrante, así que una autorespuesta de`);
+    console.log(`    vacaciones o una notificación de rebote figura como si alguien hubiera contestado.`);
+    console.log(`  Leer los mensajes antes de citar cualquiera de los dos.`);
   }
 
   if (sent.length === 0) {
