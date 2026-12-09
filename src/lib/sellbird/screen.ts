@@ -41,7 +41,21 @@ export type ScreenReason =
   | "not_a_company"
   | "malformed";
 
-export type ScreenVerdict = { pass: true } | { pass: false; reason: ScreenReason; rule: string };
+/**
+ * WHAT the rejection is about, which decides what a caller may do with it.
+ *
+ * `domain`   - the registrable domain itself is not a buyer. Safe to put on a permanent deny list.
+ * `hostname` - only THIS host is unusable; the business behind it may be a real target. NEVER deny-list one of
+ *              these: `jobs.stripe.com` is Stripe's hiring host, and a deny list that matches by parent or suffix
+ *              would lose stripe.com forever. That is the invisible drop this file exists to prevent, and the
+ *              caller cannot tell the two apart from `reason` alone - `job_board` is produced both by a known board
+ *              and by the `jobs.` label on a real company.
+ */
+export type ScreenScope = "domain" | "hostname";
+
+export type ScreenVerdict =
+  | { pass: true }
+  | { pass: false; reason: ScreenReason; rule: string; scope: ScreenScope };
 
 /**
  * Job boards and listings sites observed in the 2026-12-09 run. A board's careers page names every role in the
@@ -139,34 +153,65 @@ const LABEL_RULES: { label: string; reason: ScreenReason; rule: string }[] = [
   { label: "jobs", reason: "job_board", rule: "jobs subdomain" },
 ];
 
+/**
+ * Two-part public suffixes, so a three-label host can be told from a subdomain.
+ *
+ * `labels.length > 2` is NOT "has a subdomain": `careers.com.ar` is a registrable name under a two-part suffix, and
+ * treating its first label as a subdomain both rejected it as a careers host and made `parentOfCareersSubdomain`
+ * hand back `com.ar` as if a public suffix were a company. A LATAM-heavy pipeline meets these constantly, so the
+ * list covers the suffixes this CRM's own `company.domain` values use rather than pulling in a full PSL.
+ */
+const TWO_PART_SUFFIXES = new Set([
+  "com.ar", "net.ar", "org.ar", "com.br", "com.mx", "com.co", "com.pe", "com.uy", "com.ve", "com.ec", "com.bo",
+  "com.py", "com.cl", "com.do", "com.gt", "com.sv", "com.hn", "com.ni", "com.pa", "com.pr", "co.cr",
+  "co.uk", "org.uk", "ac.uk", "com.au", "net.au", "co.nz", "co.za", "co.il", "com.tr", "com.sg", "com.hk",
+  "co.jp", "com.cn", "com.tw", "co.kr", "com.my", "co.in", "com.ph", "com.pt", "com.es",
+]);
+
+/** How many trailing labels form the registrable domain: 3 under a two-part suffix (`foo.com.ar`), else 2. */
+function registrableLabelCount(labels: readonly string[]): number {
+  return labels.length >= 3 && TWO_PART_SUFFIXES.has(labels.slice(-2).join(".")) ? 3 : 2;
+}
+
 /** Normalizes the way `company.domain` is normalized in this schema: lowercase, no protocol, no www., no path. */
 export function normalizeDomain(raw: string): string | null {
   const trimmed = raw.trim().toLowerCase();
   if (trimmed === "") return null;
   const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
-  const host = withoutScheme.split(/[/?#]/)[0].replace(/^www\./, "").replace(/\.$/, "");
-  // A domain needs at least one dot and no whitespace or @: anything else is a name, an address or a typo.
-  if (!host.includes(".") || /[\s@]/.test(host)) return null;
+  // The port must go: `stripe.vc:443` would otherwise make the last label `vc:443` and slip past the TLD rules,
+  // and `adyen.com:443` would be imported as a distinct domain. The `www.` and trailing-dot strips LOOP, because a
+  // single pass leaves `www.x.com` from `www.www.x.com` and `adyen.com.` from `adyen.com..`.
+  let host = withoutScheme.split(/[/?#]/)[0].replace(/:\d+$/, "");
+  let previous = "";
+  while (host !== previous) {
+    previous = host;
+    host = host.replace(/^www\./, "").replace(/\.$/, "");
+  }
+  // A domain needs at least one dot and no whitespace, @ or colon: anything else is a name, an address or a typo.
+  if (!host.includes(".") || /[\s@:]/.test(host)) return null;
   return host;
 }
 
 export function screenDomain(raw: string): ScreenVerdict {
   const domain = normalizeDomain(raw);
-  if (domain === null) return { pass: false, reason: "malformed", rule: "not a hostname" };
+  if (domain === null) return { pass: false, reason: "malformed", rule: "not a hostname", scope: "hostname" };
 
-  if (JOB_BOARDS.has(domain)) return { pass: false, reason: "job_board", rule: "known job board" };
-  if (RECRUITING.has(domain)) return { pass: false, reason: "recruiting_marketplace", rule: "known staffing or talent marketplace" };
-  if (INVESTORS.has(domain)) return { pass: false, reason: "investor", rule: "known venture fund" };
-  if (ATS_HOSTS.has(domain)) return { pass: false, reason: "ats_host", rule: "known ATS or aggregator host" };
-  if (NOT_A_COMPANY.has(domain)) return { pass: false, reason: "not_a_company", rule: "known nonprofit or certification body" };
+  if (JOB_BOARDS.has(domain)) return { pass: false, reason: "job_board", rule: "known job board", scope: "domain" };
+  if (RECRUITING.has(domain)) return { pass: false, reason: "recruiting_marketplace", rule: "known staffing or talent marketplace", scope: "domain" };
+  if (INVESTORS.has(domain)) return { pass: false, reason: "investor", rule: "known venture fund", scope: "domain" };
+  if (ATS_HOSTS.has(domain)) return { pass: false, reason: "ats_host", rule: "known ATS or aggregator host", scope: "domain" };
+  if (NOT_A_COMPANY.has(domain)) return { pass: false, reason: "not_a_company", rule: "known nonprofit or certification body", scope: "domain" };
 
   // Label rules apply only to a SUBDOMAIN label, never to the registrable name itself: a company legitimately named
-  // "jobs.com" would be a job board anyway, but "careers" as the second-level name of a real business must survive.
+  // "jobs.com" would be a job board anyway, but "careers" as the second-level name of a real business must survive
+  // - including under a two-part suffix, where `careers.com.ar` IS the registrable name and has no subdomain at all.
+  // Every one of these is scope `hostname`: the business behind `jobs.stripe.com` is a target, so the caller must
+  // never deny-list it.
   const labels = domain.split(".");
-  if (labels.length > 2) {
+  if (labels.length > registrableLabelCount(labels)) {
     const sub = labels[0];
     for (const r of LABEL_RULES) {
-      if (sub === r.label) return { pass: false, reason: r.reason, rule: r.rule };
+      if (sub === r.label) return { pass: false, reason: r.reason, rule: r.rule, scope: "hostname" };
     }
   }
   // A trailing `.jobs` or `.careers` TLD is a hiring SITE, not a company domain - but it is usually one real
@@ -185,21 +230,34 @@ export function screenDomain(raw: string): ScreenVerdict {
   // go in the deny list above, by name.
   const tld = labels[labels.length - 1];
   if (tld === "vc" || tld === "ventures" || tld === "fund") {
-    return { pass: false, reason: "investor", rule: `.${tld} TLD is an investment firm` };
+    return { pass: false, reason: "investor", rule: `.${tld} TLD is an investment firm`, scope: "domain" };
   }
   if (tld === "jobs" || tld === "careers") {
-    return { pass: false, reason: "ats_host", rule: `.${tld} vanity TLD: a careers site, re-point at the brand` };
+    // `hostname`, not `domain`: pearson.jobs is Pearson's careers site, so the BUSINESS is a target even though
+    // this name is not importable. Deny-listing it would discard Pearson.
+    return { pass: false, reason: "ats_host", rule: `.${tld} vanity TLD: a careers site, re-point at the brand`, scope: "hostname" };
   }
 
   return { pass: true };
 }
 
-/** The parent domain of a careers subdomain, so a rejected `career.luxoft.com` can be re-pointed at `luxoft.com`. */
+/**
+ * The parent domain of a careers subdomain, so a rejected `career.luxoft.com` can be re-pointed at `luxoft.com` -
+ * or null when there is nothing worth re-pointing at.
+ *
+ * The parent is re-SCREENED rather than returned on trust. `careers.builtin.com` has a careers label and a parent
+ * of `builtin.com`, which is a job board; `career.lever.co` yields an ATS host. Handing those back as "the real
+ * company" would walk a rejected domain straight back in through the re-point path, which is the one door this
+ * file leaves open on purpose.
+ */
 export function parentOfCareersSubdomain(raw: string): string | null {
   const domain = normalizeDomain(raw);
   if (domain === null) return null;
   const labels = domain.split(".");
-  if (labels.length <= 2) return null;
+  // Not `<= 2`: under a two-part suffix `careers.com.ar` is the registrable name, and its "parent" would be the
+  // public suffix `com.ar` - a string that is not a company and that nothing downstream could use.
+  if (labels.length <= registrableLabelCount(labels)) return null;
   if (!LABEL_RULES.some((r) => r.label === labels[0] && r.reason === "ats_host")) return null;
-  return labels.slice(1).join(".");
+  const parent = labels.slice(1).join(".");
+  return screenDomain(parent).pass ? parent : null;
 }
