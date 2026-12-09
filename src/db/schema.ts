@@ -1123,6 +1123,12 @@ export const auditLog = pgTable(
     // reminder went out now; target_bd_id is the BD, actor_bd_id the admin, metadata { reminderNumber, sentOn })
     // 'posting_market_backfill' (scripts/backfill-posting-markets.ts recomputed job_posting.market and
     // is_miami after a classifier change; metadata holds the counts and every previous value, the revert path)
+    // 'prune_sellbird_wrong_level' (scripts/prune-sellbird-wrong-level.ts DELETED `sellbird`-sourced person rows
+    // that were the wrong contact for the offer. A delete and not the CRM's own discard because
+    // `verifiedLeaderAtSql` (src/lib/prospecting/producer.ts) does not filter on `person.status`, so a discarded
+    // row still reads as a verified decision maker to the hiring producer. metadata.deletedRows holds each full
+    // row as `to_jsonb(person)` — real column names and full-precision timestamps, so it re-inserts verbatim;
+    // that object is the ONLY copy and the revert path. person_id is null: that FK is ON DELETE SET NULL)
     // 'suppress_calendar_notification' (scripts/suppress-calendar-notification.ts added a never-log rule for
     // calendar-notification@google.com on every syncing BD and deleted that fake contact; metadata holds the
     // person snapshot, the BD ids that got a rule and the cascaded row counts. email_message rows are kept)
