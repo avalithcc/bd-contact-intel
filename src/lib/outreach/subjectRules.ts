@@ -98,7 +98,7 @@ export type SubjectViolation =
   | { kind: "topic_too_long"; length: number; max: number }
   // Not "Avalith <-> {company}: {topic}": the prefix is missing, there is no ": " after the company, or a part is empty.
   | { kind: "wrong_shape"; detail: "prefix" | "separator" | "empty_company" | "empty_topic" }
-  // The segment after the header shares no word with the recipient's company: the placeholder guard (see above).
+  // The segment after the header is not the recipient's company name (an unrelated word, an injected one, or only a generic suffix).
   | { kind: "wrong_company"; company: string }
   // Avalith may appear in the header only.
   | { kind: "avalith_outside_header" }
@@ -189,9 +189,19 @@ export function validateSubject(subject: string, opts: { senderName?: string | n
 
   if (companySegment !== null && companySegment.trim() !== "") {
     const wanted = alnumTokens(recipient, 3);
-    const found = new Set(alnumTokens(companySegment, 3));
-    // A name with no token of 3+ characters ("3M", "X") cannot share one, so it is compared as a whole instead.
-    const matches = wanted.length > 0 ? wanted.some((t) => found.has(t)) : normalizeSubject(companySegment).includes(normalizeSubject(recipient));
+    const found = alnumTokens(companySegment, 3);
+    // THE SEGMENT IS THE RECIPIENT'S NAME, not a slot that merely has to touch it. It used to pass on ANY shared token, so
+    // "Acme Nearshore Squads", "Acme equipos?", "Acme Jordan" and "Otra Group" (for "Acme Group") all returned zero
+    // violations: the content checks read the topic only, so an injected word in the segment was never looked at.
+    // Now every 3+ character token of the segment must be a PREFIX of some 3+ character token of the name, and the
+    // name's FIRST token must be matched by one of them. The prefix is deliberate: "Acme Corp" for "Acme Corporation S.A."
+    // must pass, because a false positive here burns every retry for that company forever. The first-token rule stops a
+    // segment of only a generic suffix ("Group", "SA"). A truncation such as "Digital" for "Digital Ocean Group" passes on
+    // purpose: it is the real company, shortened. This one subset rule is also what catches an injected word, so the
+    // content checks are NOT repeated over the segment: one rule in two places leaves no single mutation to fail a test.
+    // A name with no token of 3+ characters ("3M", "X") has nothing to subset, so it is compared as a whole instead.
+    const isPrefixOfName = (t: string) => wanted.some((w) => w.startsWith(t));
+    const matches = wanted.length > 0 ? found.every(isPrefixOfName) && wanted[0] !== undefined && found.some((t) => wanted[0]!.startsWith(t)) : normalizeSubject(companySegment).includes(normalizeSubject(recipient));
     if (!matches) violations.push({ kind: "wrong_company", company: recipient });
   }
 

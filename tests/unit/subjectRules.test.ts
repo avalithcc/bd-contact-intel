@@ -160,19 +160,46 @@ describe("wrong_company: the segment after the header must be the recipient's co
     assert.match(describeViolations(v), /Affirm/);
   });
 
-  it("accepts a partial match on any word of 3+ letters, accent- and case-insensitive", () => {
+  it("accepts the recipient's name written in full, accent- and case-insensitive", () => {
     for (const [segment, company] of [
-      ["Banco Galicia", "Galicia S.A."],
+      ["Galicia", "Galicia S.A."],
       ["Tecnosoftware", "TECNOSOFTWARE"],
-      ["Telefónica", "Telefonica Argentina"],
+      ["Telef\u00f3nica", "Telefonica Argentina"],
+      ["Banco Galicia", "Banco Galicia S.A."],
     ] as const) {
-      assert.ok(!kinds(subjectFor(segment, "Backend en Card"), { companyName: company }).includes("wrong_company"), `${segment} vs ${company}`);
+      assert.deepEqual(kinds(subjectFor(segment, "Backend en Card"), { companyName: company }), [], `${segment} vs ${company}`);
     }
   });
 
-  it("does not let a 2-letter word be the shared token", () => {
-    assert.ok(kinds(subjectFor("Banco de Chile", "Backend en Card"), { companyName: "Banco do Brasil" }).includes("wrong_company") === false, "banco is shared");
+  // The segment is checked as a SET: every 3+ character token must be a prefix of a token of the recipient's name, and the
+  // recipient's first token must be matched. The prefix allowance is deliberate: a model writing "Acme Corp" for a record
+  // named "Acme Corporation S.A." must not burn every retry for that company forever.
+  it("accepts a shortened form of the name: a prefix of a word, and a leading part of the name", () => {
+    assert.deepEqual(kinds(subjectFor("Acme Corp", "Apoyo IT"), { companyName: "Acme Corporation S.A." }), []);
+    assert.deepEqual(kinds(subjectFor("Digital", "Backend senior"), { companyName: "Digital Ocean Group" }), []);
+  });
+
+  describe("rejects a segment that adds, invents or swaps a word, though it still shares one with the name", () => {
+    const wrong = [
+      // [recipient, segment, why]
+      ["Acme Corp", "Acme Nearshore Squads", "injected vendor vocabulary"],
+      ["Acme Corp", "Acme equipos?", "an injected word carrying a question mark"],
+      ["Acme Corp", "Acme Jordan", "the sender's own first name"],
+      ["Acme Group", "Otra Group", "a DIFFERENT company that shares only the generic suffix"],
+    ] as const;
+    for (const [recipient, segment, why] of wrong) {
+      it(`${segment} for ${recipient}: ${why}`, () => {
+        assert.deepEqual(validateSubject(subjectFor(segment, "Apoyo IT"), { companyName: recipient, senderName: "Jordan Example" }), [{ kind: "wrong_company", company: recipient }]);
+      });
+    }
+    it("a segment made only of a generic suffix does not match: the first word of the name must be there", () => {
+      assert.deepEqual(kinds(subjectFor("Group", "Apoyo IT"), { companyName: "Acme Group" }), ["wrong_company"]);
+    });
+  });
+
+  it("does not let a 2-letter word be the matched token", () => {
     assert.ok(kinds(subjectFor("De Nube", "Backend en Card"), { companyName: "De Fuego" }).includes("wrong_company"), "'de' alone must not match");
+    assert.ok(kinds(subjectFor("Banco de Chile", "Backend en Card"), { companyName: "Banco do Brasil" }).includes("wrong_company"), "chile is not in the name");
   });
 
   it("compares a name with no 3-letter word as a whole rather than rejecting everything", () => {
