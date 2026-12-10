@@ -75,3 +75,14 @@ test("the header-format rate is computed over the header-format rows only", () =
   assert.equal(s.headerFormatBreaking, 1);
   assert.equal(s.headerFormatRate, 0.5);
 });
+
+// Mutation: a printed half that reports one share-breaking-the-rule figure over every row again, which reads 100% before the
+// format is deployed. Both scripts print through formatSummaryLines.
+import { formatSummaryLines } from "../../scripts/measure/subject-rule-judge";
+test("a half with no header-format row prints the rate as not applicable and still prints its content violations", () => {
+  const text = formatSummaryLines(summarizeSubjectRows([rowOf("Capacidad senior para tu equipo")]), "BEFORE").join("\n");
+  assert.match(text, /in the header format "Avalith <-> Company: topic": 0/);
+  assert.match(text, /= n\/a \(no row is in the format yet\)/);
+  assert.match(text, /1 {2}banned_phrase:capacidad senior/);
+  assert.doesNotMatch(text, /100%|= 0%/);
+});
