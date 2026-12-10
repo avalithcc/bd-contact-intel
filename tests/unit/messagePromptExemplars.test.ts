@@ -185,3 +185,20 @@ for (const { branch, contactCompanyName } of BRANCHES) {
     });
   }
 }
+
+// Rule 4 says the BODY names the one area the hook rests on, never the whole set, and a number in an example is a fact the
+// model copies onto a company with a different number of ads. Mutation: restoring "the four open searches across Card,
+// Fraud, Identity and Payments" (a count AND the whole set), or naming a second area.
+for (const language of ["es", "en"] as const) {
+  for (const channel of ["email", "linkedin"] as const) {
+    test(`the ${language} ${channel} exemplar body names no count of ads and exactly one area`, () => {
+      const { text } = exemplar(language, channel, false);
+      // The 15-minute ask is the one figure rule 9 owns, so it is removed before looking for any other digit or number word.
+      const withoutAsk = text.replace(/15[- ]minut(os|e)?/gi, "");
+      assert.doesNotMatch(withoutAsk, /\d/, `a digit in the ${language} ${channel} exemplar is a fact the model will copy`);
+      assert.doesNotMatch(withoutAsk, /\b(dos|tres|cuatro|cinco|seis|two|three|four|five|six)\b/i, "a spelled-out count in the exemplar body");
+      const areas = ["Card", "Fraud", "Identity", "Payments"].filter((a) => new RegExp(`\\b${a}\\b`).test(text));
+      assert.deepEqual(areas, ["Fraud"], "the body must name the ONE area the hook rests on");
+    });
+  }
+}

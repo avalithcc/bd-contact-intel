@@ -22,6 +22,9 @@
  * Spanish exemplar's subject carries the header; the old shape examples were replaced. Only those lines moved
  * (verified per fixture: the three email goldens differ in nothing else; the two LinkedIn goldens have no subject and are
  * byte-identical, and every `prompt` is unchanged). The shape is also ENFORCED, not just requested: src/lib/outreach/subjectRules.ts.
+ * Re-captured a THIRD time on 2026-12-03 for the exemplar body only: it enumerated "the four open searches across Card, Fraud,
+ * Identity and Payments", the count and whole set rule 4 forbids and the model copies. It now names one area and no count.
+ * One line of the system prompt moved per fixture (the Spanish exemplar body); every `prompt` is byte-identical.
  * Previously re-captured on 2026-12-02 for an intentional, owner-approved change to the SYSTEM
  * prompt only: the four exemplars now teach the researched shape and the 90-150 / 60-100 word lengths, rule 4 takes the hook from the
  * research notes (postings data as fallback), rule 14 describes job-ad text, and the subject rule may draw on the notes. The five
