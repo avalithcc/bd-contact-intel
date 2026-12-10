@@ -363,7 +363,7 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   // the same value that picks the rule. Pinned by tests/unit/messagePromptExemplars.test.ts, which runs validateSubject on
   // the extracted subject of every branch and language.
   const subject = {
-    es: hasHeader ? `${SUBJECT_HEADER_PREFIX}Affirm: Perfiles Staff en Card` : "Perfiles Staff en pagos, fraude e identidad",
+    es: hasHeader ? `${SUBJECT_HEADER_PREFIX}Affirm: Roles Staff en Card` : "Perfiles Staff en pagos, fraude e identidad",
     en: hasHeader ? `${SUBJECT_HEADER_PREFIX}Affirm: Staff roles in Card` : "Staff engineering for payments and fraud",
   };
   // The Spanish closing ask is CONDITIONAL ("¿Tendrías...?"), not future indicative ("¿Tendrás...?"), and it opens its
