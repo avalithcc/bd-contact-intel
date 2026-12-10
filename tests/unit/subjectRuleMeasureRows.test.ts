@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { judgeRow, toSubjectRow } from "../../scripts/measure/subject-rule-judge";
-import { buildSubjectHeader, subjectHeaderCeiling, validateSubject } from "@/lib/outreach/subjectRules";
+import { SUBJECT_HEADER_PREFIX, buildSubjectHeader, subjectHeaderCeiling, validateSubject } from "@/lib/outreach/subjectRules";
 
 const raw = (over: Partial<Parameters<typeof toSubjectRow>[0]> = {}) => ({
   subject: `${buildSubjectHeader("Affirm")}Backend en Card`,
@@ -125,12 +125,63 @@ test("a header-format row with several violations counts once in the breaking to
   assert.equal(s.headerFormatRate, 1);
 });
 
-// Mutation: one "too_long" label over three different thresholds, a count nobody can act on.
-test("too_long is labelled with the threshold it was measured against", () => {
+// Mutation: one "too_long" label over different thresholds, a count nobody can act on; or pooling a pre-format row's length
+// (a threshold that changed with the format) into the content bucket.
+test("too_long is labelled with its threshold, counted in content only for a header-format row, and a pre-format row's length is its own figure", () => {
+  const ceiling = subjectHeaderCeiling("Affirm");
+  const inFormatNoSeparator = rowOf(`${SUBJECT_HEADER_PREFIX}${"a".repeat(ceiling)}`);
   const headerless = rowOf("a".repeat(61), { person_company: null });
-  const withCompany = rowOf("a".repeat(subjectHeaderCeiling("Affirm") + 1));
-  const s = summarizeSubjectRows([headerless, withCompany]);
-  assert.equal(s.content.get("too_long:max60"), 1);
-  assert.equal(s.content.get(`too_long:max${subjectHeaderCeiling("Affirm")}`), 1);
+  const s = summarizeSubjectRows([inFormatNoSeparator, headerless]);
+  assert.equal(s.content.get(`too_long:max${ceiling}`), 1);
+  assert.equal(s.content.has("too_long:max60"), false);
   assert.equal(s.content.has("too_long"), false);
+  assert.deepEqual([s.preFormatRows, s.preFormatOverMax, s.preFormatLongest], [1, 1, 61]);
+});
+
+// ---- the before/after computation, extracted so the script's output logic is under test ----
+import { splitBeforeAfter } from "../../scripts/measure/subject-rule-judge";
+import { SUBJECT_NO_HEADER_MAX_CHARS } from "@/lib/outreach/subjectRules";
+
+const BOUNDARY = new Date("2026-11-16T19:37:48Z");
+const at = (iso: string, subject: string, over: Partial<Parameters<typeof toSubjectRow>[0]> = {}) => toSubjectRow(raw({ subject, generated_at: iso, ...over }));
+
+test("each row lands in the half its timestamp says, the boundary row in AFTER", () => {
+  const r = splitBeforeAfter([at("2026-11-01T00:00:00Z", "Uno"), at("2026-11-16T19:37:48Z", "Dos"), at("2026-12-01T00:00:00Z", "Tres")], BOUNDARY);
+  assert.deepEqual(r.before.rows.map((x) => x.subject), ["Uno"]);
+  assert.deepEqual(r.after.rows.map((x) => x.subject), ["Dos", "Tres"]);
+  assert.equal(r.after.summary.population, 2);
+});
+
+// Mutation: marking the per-row verdict on content kinds only, so a header-format row that breaks only a SHAPE rule prints
+// "ok" - exactly the new failures, which are the ones the format trial exists to find.
+test("an in-format row whose only violation is a shape rule is marked as breaking, with its label", () => {
+  const wrongCompany = at("2026-12-05T00:00:00Z", `${buildSubjectHeader("Zzz")}Backend`, { person_company: "Affirm" });
+  const overBudget = at("2026-12-05T00:00:00Z", `${buildSubjectHeader("Affirm")}${"a".repeat(31)}`);
+  const r = splitBeforeAfter([wrongCompany, overBudget], BOUNDARY);
+  assert.deepEqual(r.marks.map((m) => [m.breaking, m.labels]), [[true, ["wrong_company"]], [true, ["topic_too_long"]]]);
+  assert.equal(r.after.summary.content.size, 0, "precondition: the content bucket alone would call both rows clean");
+});
+
+// Mutation: judging a pre-format row's length against the format-era ceiling (44 + name length), a limit that did not exist
+// when it was written. The rule in force then was SUBJECT_NO_HEADER_MAX_CHARS.
+test("a pre-format row with a legal length (55 characters, over the format ceiling) is not marked as breaking", () => {
+  const subject = "a".repeat(55);
+  assert.ok(subject.length > subjectHeaderCeiling("Affirm") && subject.length <= SUBJECT_NO_HEADER_MAX_CHARS);
+  const row = at("2026-12-01T00:00:00Z", subject);
+  const r = splitBeforeAfter([row], BOUNDARY);
+  assert.deepEqual(r.marks.map((m) => [m.breaking, m.labels]), [[false, []]]);
+  assert.equal(r.after.summary.content.has(`too_long:max${subjectHeaderCeiling("Affirm")}`), false);
+  assert.deepEqual([r.after.summary.preFormatRows, r.after.summary.preFormatOverMax, r.after.summary.preFormatLongest], [1, 0, 55]);
+});
+
+test("a pre-format row over 60 characters is a length break, reported against 60", () => {
+  const r = splitBeforeAfter([at("2026-12-01T00:00:00Z", "a".repeat(61))], BOUNDARY);
+  assert.deepEqual(r.marks.map((m) => [m.breaking, m.labels]), [[true, ["too_long:max60"]]]);
+  assert.equal(r.after.summary.preFormatOverMax, 1);
+});
+
+// Mutation: leaving names_sender in the content set. The loader never passes the sender, so it can never fire.
+test("names_sender is not claimed: the measurement never passes a sender, so a sender-named subject is not reported clean for it", () => {
+  const s = summarizeSubjectRows([rowOf("Cristian y el backend")]);
+  assert.equal(s.content.has("names_sender"), false);
 });
