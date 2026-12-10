@@ -86,3 +86,18 @@ export function summarizeSubjectRows(rows: readonly SubjectRow[]): SubjectSummar
     headerFormat,
   };
 }
+
+/** The printed form of a summary, shared by both measure scripts so a figure can never be reported two different ways. */
+export function formatSummaryLines(sum: SubjectSummary, heading: string): string[] {
+  const rate = sum.headerFormatRate === null ? "n/a (no row is in the format yet)" : `${Math.round(sum.headerFormatRate * 1000) / 10}%`;
+  const lines = [
+    `${heading}: ${sum.population} step-1 subjects (${sum.withoutCompanyName} with no company name, judged by the headerless branch)`,
+    `  in the header format "Avalith <-> Company: topic": ${sum.inHeaderFormat}`,
+    "    a subject generated before the format is deployed cannot satisfy it and reports wrong_shape:prefix by construction.",
+    `    rule-breaking rate over the header-format rows: ${sum.headerFormatBreaking} of ${sum.inHeaderFormat} = ${rate}`,
+  ];
+  for (const [kind, n] of [...sum.headerFormat.entries()].sort((a, b) => b[1] - a[1])) lines.push(`    ${String(n).padStart(4)}  ${kind}`);
+  lines.push("  content violations across ALL rows (rules that applied before the format):");
+  for (const [kind, n] of [...sum.content.entries()].sort((a, b) => b[1] - a[1])) lines.push(`    ${String(n).padStart(4)}  ${kind}`);
+  return lines;
+}

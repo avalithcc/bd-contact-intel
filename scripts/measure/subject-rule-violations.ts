@@ -13,7 +13,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { loadSubjectRows } from "./subject-rule-rows";
-import { summarizeSubjectRows } from "./subject-rule-judge";
+import { formatSummaryLines, summarizeSubjectRows } from "./subject-rule-judge";
 
 async function main() {
   await db.execute(sql`set session characteristics as transaction read only`);
@@ -21,15 +21,7 @@ async function main() {
   // Each row carries the company name the prompt was given, so a header subject is judged as a header subject.
   const rows = await loadSubjectRows("desc");
 
-  const sum = summarizeSubjectRows(rows);
-  console.log(`population: ${sum.population} step-1 subjects (${sum.withoutCompanyName} with no company name, judged by the headerless branch)`);
-  console.log(`\nin the header format "Avalith <-> Company: topic": ${sum.inHeaderFormat}`);
-  console.log("  a subject generated before the format is deployed cannot satisfy it and reports wrong_shape:prefix by construction.");
-  const rate = sum.headerFormatRate === null ? "n/a (no row is in the format yet)" : `${Math.round(sum.headerFormatRate * 1000) / 10}%`;
-  console.log(`  rule-breaking rate over the header-format rows: ${sum.headerFormatBreaking} of ${sum.inHeaderFormat} = ${rate}`);
-  for (const [kind, n] of [...sum.headerFormat.entries()].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(4)}  ${kind}`);
-  console.log("\ncontent violations across ALL rows (banned vocabulary, question mark, sender name, Avalith in a headerless subject, length):");
-  for (const [kind, n] of [...sum.content.entries()].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(4)}  ${kind}`);
+  for (const line of formatSummaryLines(summarizeSubjectRows(rows), "population")) console.log(line);
   console.log("\nsample subjects with a content violation:");
   let shown = 0;
   for (const r of rows) {

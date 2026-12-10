@@ -3,7 +3,8 @@
 // judges both halves with the SAME validator the generator now enforces.
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { judgeRow, loadSubjectRows } from "./subject-rule-rows";
+import { loadSubjectRows } from "./subject-rule-rows";
+import { formatSummaryLines, summarizeSubjectRows } from "./subject-rule-judge";
 
 const LIVE = new Date("2026-11-16T19:37:48Z");
 
@@ -11,20 +12,22 @@ async function main() {
   await db.execute(sql`set session characteristics as transaction read only`);
   const rows = await loadSubjectRows("asc");
 
-  for (const [label, set] of [
+  const halves = [
     ["BEFORE the rule was enforced", rows.filter((r) => r.generatedAt < LIVE)],
     ["AFTER ", rows.filter((r) => r.generatedAt >= LIVE)],
-  ] as const) {
-    const bad = set.filter((r) => judgeRow(r).length > 0);
-    const pct = set.length ? ((bad.length / set.length) * 100).toFixed(1) : "n/a";
-    console.log(`${label}: ${set.length} subjects, ${bad.length} break the rule (${pct}%)`);
+  ] as const;
+  // Each half is reported exactly like subject-rule-violations.ts: the header-format count, the rate over THOSE rows only
+  // (n/a while there are none) and the content violations across all rows. A single "share breaking the rule" is not
+  // comparable across a format change: a subject written before the header existed breaks the shape by construction.
+  for (const [label, set] of halves) {
+    for (const line of formatSummaryLines(summarizeSubjectRows(set), label)) console.log(line);
+    console.log("");
   }
 
-  const after = rows.filter((r) => r.generatedAt >= LIVE);
-  console.log("\nsubjects generated since the rule went live:");
-  for (const r of after) {
-    const v = judgeRow(r);
-    console.log(`  ${v.length ? "BREAKS" : "ok    "} [${r.subject.length}] ${r.subject}`);
+  console.log("subjects generated since the rule went live (content violations only; the shape is not applicable before the format deploys):");
+  for (const r of halves[1][1]) {
+    const has = summarizeSubjectRows([r]).content.size > 0;
+    console.log(`  ${has ? "BREAKS" : "ok    "} [${r.subject.length}] ${r.subject}`);
   }
   process.exit(0);
 }
