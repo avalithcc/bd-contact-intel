@@ -39,9 +39,15 @@
  *   5  after the commit the ids are re-READ and must be gone. The lane total is PRINTED, never asserted: it is a
  *      count other writers touch, so an equality over it throws on a delete that in fact succeeded.
  *
+ * REASON. It is REQUIRED on the command line, and it was hardcoded until 2026-12-10. `metadata.deletedRows` is the
+ * only copy of a destroyed row, so the reason beside it is the only explanation anyone will ever have of why it went.
+ * A fixed string guarantees the SECOND use records the first use's reason: the run that found this was deleting a row
+ * whose employer is stale (the person has moved to another company), while the string said "a CEO where the buyer is an
+ * engineering leader". Deleting a row is permanent; a wrong reason in its only record is a permanent lie.
+ *
  * Usage:
- *   npx tsx --env-file=.env scripts/prune-sellbird-wrong-level.ts <id> [<id> ...]            # dry run
- *   npx tsx --env-file=.env scripts/prune-sellbird-wrong-level.ts <id> [<id> ...] --execute
+ *   npx tsx --env-file=.env scripts/prune-sellbird-wrong-level.ts --reason="..." <id> [<id> ...]            # dry run
+ *   npx tsx --env-file=.env scripts/prune-sellbird-wrong-level.ts --reason="..." <id> [<id> ...] --execute
  */
 import { inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -123,6 +129,13 @@ async function main() {
   const execute = process.argv.includes("--execute");
   const ids = process.argv.slice(2).filter((a) => !a.startsWith("--")).map((a) => a.toLowerCase());
 
+  // Required, and checked before the dry run too, so a run cannot reach --execute having never supplied one.
+  const reasonArg = process.argv.slice(2).find((a) => a.startsWith("--reason="));
+  const reason = reasonArg?.slice("--reason=".length).trim() ?? "";
+  if (reason.length < 20) {
+    throw new Error('--reason="..." is required and must say why these rows are the wrong contact (at least 20 characters)');
+  }
+
   if (ids.length === 0) throw new Error("give at least one person id");
   const bad = ids.filter((i) => !UUID.test(i));
   if (bad.length > 0) throw new Error(`not uuids: ${bad.join(", ")}`);
@@ -153,7 +166,7 @@ async function main() {
       actorBdId: ACTOR_BD_ID,
       action: ACTION,
       metadata: {
-        reason: "wrong contact for the offer: a CEO where the buyer is an engineering leader, or an assurance-arm partner",
+        reason,
         source: SOURCE,
         deletedIds: ids,
         deletedRows: targets.map((t) => t.row),
