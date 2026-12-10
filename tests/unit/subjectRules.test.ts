@@ -14,6 +14,9 @@ import {
   SUBJECT_TOPIC_MAX_CHARS,
   buildSubjectHeader,
   describeViolations,
+  subjectHeaderCeiling,
+  subjectTopicBudget,
+  SUBJECT_TOPIC_MIN_BUDGET_CHARS,
   reminderSubject,
   validateSubject,
 } from "@/lib/outreach/subjectRules";
@@ -61,10 +64,9 @@ describe("validateSubject, against subjects that actually shipped", () => {
   });
 
   it("rejects a subject over the whole-line ceiling", () => {
-    // 72 was the ceiling's value when this was a 60 -> 72 incident; the line below is one past the CURRENT ceiling.
     const subject = subjectFor("Flybondi", "a".repeat(SUBJECT_MAX_CHARS));
     const violations = validateSubject(subject, { companyName: "Flybondi" });
-    assert.ok(violations.some((v) => v.kind === "too_long" && v.max === SUBJECT_MAX_CHARS));
+    assert.ok(violations.some((v) => v.kind === "too_long" && v.max === subjectHeaderCeiling("Flybondi")));
   });
 
   it("rejects selling to ourselves: Avalith as the recipient is both a wrong company and Avalith outside the header", () => {
@@ -105,20 +107,73 @@ describe("validateSubject, against subjects the rule wants", () => {
   });
 
   it("accepts a subject exactly at the ceiling and rejects one character more", () => {
-    // A 31-character company is the measured worst case; its header is 12 + 31 + 2 = 45, so a 27-character topic lands on 72.
+    // A 31-character company is the measured worst case: its header is 14 + 31 = 45, so the topic budget is 72 - 45 = 27
+    // and the ceiling is exactly the whole-line 72.
     const company = "Tecnosoftware".padEnd(31, "x");
-    const atLimit = subjectFor(company, "a".repeat(SUBJECT_MAX_CHARS - 45));
+    assert.equal(subjectTopicBudget(company), 27);
+    assert.equal(subjectHeaderCeiling(company), SUBJECT_MAX_CHARS);
+    const atLimit = subjectFor(company, "a".repeat(27));
     assert.equal(atLimit.length, SUBJECT_MAX_CHARS);
     assert.deepEqual(validateSubject(atLimit, { companyName: company }), []);
     const over = validateSubject(`${atLimit}a`, { companyName: company });
-    assert.deepEqual(over.map((v) => v.kind), ["too_long"], "28 characters of topic is under the topic limit, so only the ceiling fires");
+    assert.deepEqual(over, [
+      { kind: "too_long", length: SUBJECT_MAX_CHARS + 1, max: SUBJECT_MAX_CHARS },
+      { kind: "topic_too_long", length: 28, max: 27 },
+    ]);
   });
 
   it("accepts a topic exactly at the topic limit and rejects one character more", () => {
     const atLimit = subjectFor("Affirm", "a".repeat(SUBJECT_TOPIC_MAX_CHARS));
     assert.deepEqual(validateSubject(atLimit, { companyName: "Affirm" }), []);
     const over = validateSubject(`${atLimit}a`, { companyName: "Affirm" });
-    assert.deepEqual(over, [{ kind: "topic_too_long", length: SUBJECT_TOPIC_MAX_CHARS + 1, max: SUBJECT_TOPIC_MAX_CHARS }]);
+    assert.deepEqual(over, [
+      { kind: "too_long", length: atLimit.length + 1, max: subjectHeaderCeiling("Affirm") },
+      { kind: "topic_too_long", length: SUBJECT_TOPIC_MAX_CHARS + 1, max: SUBJECT_TOPIC_MAX_CHARS },
+    ]);
+  });
+});
+
+describe("the topic budget: one number, computed from the company name, shared by the prompt and the validator", () => {
+  it("states the header arithmetic as lengths, not as prose that can go stale", () => {
+    assert.equal(SUBJECT_HEADER_PREFIX.length, 12);
+    assert.equal(buildSubjectHeader("").length, 14);
+    assert.equal(buildSubjectHeader("Affirm").length, 14 + "Affirm".length);
+  });
+
+  it("is the topic limit for a short name and shrinks with a long one, never below the floor", () => {
+    assert.equal(subjectTopicBudget("Affirm"), SUBJECT_TOPIC_MAX_CHARS);
+    assert.equal(subjectTopicBudget("x".repeat(28)), 30);
+    assert.equal(subjectTopicBudget("x".repeat(29)), 29);
+    assert.equal(subjectTopicBudget("x".repeat(31)), 27);
+    assert.equal(subjectTopicBudget("x".repeat(60)), SUBJECT_TOPIC_MIN_BUDGET_CHARS);
+  });
+
+  it("header plus budget never exceeds the ceiling the validator applies, for every name length from 4 to 60", () => {
+    for (let n = 4; n <= 60; n++) {
+      const name = "x".repeat(n);
+      const budget = subjectTopicBudget(name);
+      assert.ok(budget >= SUBJECT_TOPIC_MIN_BUDGET_CHARS && budget <= SUBJECT_TOPIC_MAX_CHARS, `budget ${budget} for ${n} characters`);
+      assert.equal(subjectHeaderCeiling(name), buildSubjectHeader(name).length + budget, `ceiling for ${n} characters`);
+      // A subject built from the header and a full budget of topic is accepted whole: obeying one limit never breaks the other.
+      assert.deepEqual(validateSubject(subjectFor(name, "a".repeat(budget)), { companyName: name }), [], `a full-budget subject for ${n} characters`);
+    }
+  });
+
+  it("only the floor lets a subject pass the bare 72: a name too long to leave 20 characters of topic", () => {
+    for (let n = 4; n <= 60; n++) {
+      const name = "x".repeat(n);
+      const floored = SUBJECT_MAX_CHARS - buildSubjectHeader(name).length < SUBJECT_TOPIC_MIN_BUDGET_CHARS;
+      assert.equal(subjectHeaderCeiling(name) > SUBJECT_MAX_CHARS, floored, `${n} characters`);
+    }
+    // 60 characters: header 74 + the 20-character floor = 94. Deliberately over 72, so the contact is not failing forever.
+    const name = "x".repeat(60);
+    assert.equal(subjectHeaderCeiling(name), 94);
+    assert.deepEqual(validateSubject(subjectFor(name, "a".repeat(20)), { companyName: name }), []);
+    assert.deepEqual(validateSubject(subjectFor(name, "a".repeat(21)), { companyName: name }).map((v) => v.kind), ["too_long", "topic_too_long"]);
+  });
+
+  it("tells the retry how far to shorten the topic", () => {
+    assert.match(describeViolations([{ kind: "topic_too_long", length: 33, max: 27 }]), /shorten the topic to at most 27 characters/);
   });
 });
 
@@ -362,7 +417,7 @@ describe("a recipient with no company name on file gets no header", () => {
     assert.deepEqual(validateSubject(`${atNoHeaderLimit}a`, { companyName: null }), [{ kind: "too_long", length: 61, max: SUBJECT_NO_HEADER_MAX_CHARS }]);
     // 61-72 characters is fine with a header (company "Tecnosoftware": header 29 + topic 30 = 59 is short, so use a long company).
     const company = "Tecnosoftware".padEnd(31, "x");
-    const longButLegal = subjectFor(company, "a".repeat(27));
+    const longButLegal = subjectFor(company, "a".repeat(subjectTopicBudget(company)));
     assert.ok(longButLegal.length > SUBJECT_NO_HEADER_MAX_CHARS && longButLegal.length <= SUBJECT_MAX_CHARS);
     assert.deepEqual(validateSubject(longButLegal, { companyName: company }), []);
   });

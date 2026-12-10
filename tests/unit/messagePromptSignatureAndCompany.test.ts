@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
-import { SUBJECT_HEADER_PREFIX, SUBJECT_MAX_CHARS, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_TOPIC_MAX_CHARS, validateSubject } from "@/lib/outreach/subjectRules";
+import { SUBJECT_HEADER_PREFIX, SUBJECT_NO_HEADER_MAX_CHARS, subjectHeaderCeiling, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
 import { buildSequenceDraftInput } from "@/lib/sequences/draftInput";
 import { signatureWillFollow } from "@/lib/signature/compose";
 import { CASES } from "./fixtures/messagePromptCases";
@@ -121,8 +121,9 @@ test("the subject rule fixes the header, limits the topic, and bans the vendor v
   assert.ok(subjectRule.includes(`The subject is exactly: ${SUBJECT_HEADER_PREFIX}{their company}: {topic}`), "the mandatory header is not stated");
   assert.match(subjectRule, /Avalith must not appear anywhere after the header/);
   assert.match(subjectRule, /Never name the sender in the subject/);
-  assert.match(subjectRule, new RegExp(`The topic is at most ${SUBJECT_TOPIC_MAX_CHARS} characters`));
-  assert.match(subjectRule, new RegExp(`never over ${SUBJECT_MAX_CHARS}`));
+  // The numbers are the ones computed for THIS company, the same function the validator reads.
+  assert.match(subjectRule, new RegExp(`The topic is at most ${subjectTopicBudget("Affirm")} characters`));
+  assert.match(subjectRule, new RegExp(`never over ${subjectHeaderCeiling("Affirm")}`));
   assert.match(subjectRule, /the header is written for you, not chosen by you/);
   assert.ok(!/NOUN FRAGMENT|NEVER name Avalith/.test(subjectRule), "the reversed 2026-11-17 wording is back");
   // "oportunidad" and "opportunity" are deliberately absent: the owner removed both on 2026-11-18, because his approved
@@ -130,7 +131,9 @@ test("the subject rule fixes the header, limits the topic, and bans the vendor v
   for (const word of ["capacidad senior", "staff augmentation", "squads", "nearshore", "soluciones", "propuesta", "servicios", "solutions", "proposal", "services"]) {
     assert.ok(subjectRule.includes(`"${word}"`) || subjectRule.includes(`"senior ${word}"`), `vendor word missing from the subject rule: ${word}`);
   }
-  assert.match(subjectRule, /never invent a company name and never put Avalith's name there/);
+  // The old "if the company name is not on file, write the segment from the contact's area" line is gone: this rule is only
+  // rendered when a name IS on file, and following that line made the model write a segment the validator rejects.
+  assert.ok(!/not on file/.test(subjectRule), "an unreachable branch is back in the header rule");
   // EVERY quoted subject in the rule is a shape the model may copy: each must carry the mandatory header and keep its
   // topic within the stated limit, or the example teaches a longer or headerless subject however loudly the rule speaks.
   const quoted = [...subjectRule.matchAll(/"([^"]+)"/g)].map((m) => m[1]!).filter((q) => q.startsWith(SUBJECT_HEADER_PREFIX) && !q.includes("{"));
@@ -200,4 +203,17 @@ test("rule 12 is rendered per branch: header rules with a company name, no-heade
   const viaPosting = rule(buildOutreachMessagePrompt({ ...blankContact, company: { ...CASES["email-es-full"].company!, displayName: "Tecnosoftware" } } as never).system, 12);
   assert.ok(viaPosting.includes("The subject is exactly"));
   // Mutation caught: rendering one branch for both, or deciding the branch from contact.companyName alone.
+});
+
+test("the subject rule states the topic budget and ceiling computed from THIS contact's company, and the validator agrees", () => {
+  for (const companyName of ["Affirm", "x".repeat(31), "x".repeat(45), "x".repeat(60)]) {
+    const input = { ...EMAIL, contact: { ...EMAIL.contact, companyName } };
+    const subjectRule = rule(buildOutreachMessagePrompt(input).system, 12);
+    const budget = subjectTopicBudget(companyName);
+    assert.match(subjectRule, new RegExp(`The topic is at most ${budget} characters`), `${companyName.length} characters`);
+    assert.match(subjectRule, new RegExp(`the whole subject is never over ${subjectHeaderCeiling(companyName)}`), `${companyName.length} characters`);
+    // The shape examples teach no topic longer than the budget the rule states, even at the 20-character floor.
+    const quoted = [...subjectRule.matchAll(/"([^"]+)"/g)].map((m) => m[1]!).filter((q) => q.startsWith(SUBJECT_HEADER_PREFIX) && !q.includes("{"));
+    for (const q of quoted) assert.ok(q.slice(q.indexOf(": ") + 2).length <= budget, `shape example topic exceeds the stated budget of ${budget}: ${q}`);
+  }
 });

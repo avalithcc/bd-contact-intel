@@ -6,7 +6,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import { buildOutreachMessagePrompt } from "@/lib/outreach/messagePrompt";
 import { parseSubjectModelOutput } from "@/lib/outreach/emailOutputParsing";
-import { SUBJECT_MAX_CHARS } from "@/lib/outreach/subjectRules";
+import { subjectHeaderCeiling } from "@/lib/outreach/subjectRules";
 import { runGenerateOutreachSubject, SUBJECT_DIFFERENT_RETRIES } from "@/lib/outreach/generateMessage";
 
 const base = {
@@ -48,7 +48,7 @@ describe("the subject-only prompt", () => {
   it("keeps the subject rule in both modes: the rule is the whole point of regenerating one", () => {
     const only = buildOutreachMessagePrompt({ ...base, subjectOnly: { existingBody: BODY } }).system;
     assert.ok(only.includes("vendor vocabulary"));
-    assert.ok(only.includes(`never over ${SUBJECT_MAX_CHARS}`));
+    assert.ok(only.includes(`never over ${subjectHeaderCeiling(base.contact.companyName!)}`));
   });
 });
 
@@ -73,7 +73,7 @@ describe("the subject-only prompt when a subject is being replaced", () => {
   it("keeps every subject rule in the system prompt", () => {
     const plain = buildOutreachMessagePrompt({ ...base, subjectOnly: { existingBody: BODY } }).system;
     assert.equal(withOld().system, plain);
-    assert.ok(plain.includes("vendor vocabulary") && plain.includes(`never over ${SUBJECT_MAX_CHARS}`));
+    assert.ok(plain.includes("vendor vocabulary") && plain.includes(`never over ${subjectHeaderCeiling(base.contact.companyName!)}`));
   });
 
   it("is unchanged when there is no current subject", () => {
