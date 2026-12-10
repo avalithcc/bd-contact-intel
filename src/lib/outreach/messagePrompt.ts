@@ -244,6 +244,15 @@ export interface OutreachMessagePrompt {
 const nonBlank = (s: string | null | undefined): string | null => (s?.trim() ? s.trim() : null);
 
 /**
+ * The recipient's company name, or null: the posting company's display name first, then the contact's own. ONE function,
+ * because three things must agree on whether a name exists and which one it is: the `Company:` line of the prompt, the
+ * subject rule (header or no header) with its exemplar, and the validator (subjectRuleOptions in generateMessage.ts).
+ */
+export function subjectCompanyName(company: { displayName?: string | null } | null | undefined, contactCompanyName: string | null | undefined): string | null {
+  return nonBlank(company?.displayName) ?? nonBlank(contactCompanyName);
+}
+
+/**
  * The recipient's company name is expressed by ABSENCE when we do not have it, like the name lines in
  * buildOutreachMessagePrompt. It used to print the literal `Company: unknown`; the only real company name left in the
  * prompt was then Avalith's own (AVALITH_PROFILE), and the model used it: four emails went out with the subject
@@ -251,7 +260,7 @@ const nonBlank = (s: string | null | undefined): string | null => (s?.trim() ? s
  * without a name, and the prompt says outright that Avalith's name is not the recipient's.
  */
 function summarizeHiring(company: OutreachMessageCompany | null, contactCompanyName: string | null): string {
-  const name = nonBlank(company?.displayName) ?? nonBlank(contactCompanyName);
+  const name = subjectCompanyName(company, contactCompanyName);
   const companyLine = name
     ? `Company: ${name}`
     : "The recipient's company name is not on file. Write around it: never invent a company name, and never use Avalith's own name as if it were the recipient's company.";
@@ -341,13 +350,22 @@ function languageInstruction(channel: OutreachChannel, language: MessageLanguage
 // offer grounded in what the ads describe, (4) the same 15-minute ask. Emails sit inside 90-150 words and DMs inside 60-100
 // (pinned by tests/unit/messagePromptExemplars.test.ts), so the length is taught by the example, not only stated.
 // The Affirm detail is invented, like the Card/Fraud/Identity/Payments detail before it, and no real prospect is named.
-function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatureFollows: boolean, signOff: string): string {
+function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatureFollows: boolean, signOff: string, hasHeader: boolean): string {
   // The exemplar must agree with rule 11: when a signature is appended below the body, the example body ends at the closing
   // ask, because SHAPE is copied from the example even over a contradicting rule (see closingAskRule in the builder).
   // The REAL sender, never a literal. This exemplar hardcoded "Cristian Civita, COO de Avalith", and the comment two
   // lines up says shape is copied even over a contradicting rule - so every BD's draft signed as the owner. Macarena
   // reported it on her first sequence: 1 draft, caught before it was sent.
   const sign = signatureFollows ? "" : `\\n\\n${signOff}`;
+  // The exemplar SUBJECT must pass the subject rule rendered next to it, in the branch that rule is in. A contact with no
+  // company on file gets SUBJECT_RULE_NO_COMPANY ("NEVER name Avalith, never invent a company name"), and showing it
+  // "Avalith <-> Affirm: ..." taught the model to break that rule on 5,814 of 27,601 production persons. `hasHeader` is
+  // the same value that picks the rule. Pinned by tests/unit/messagePromptExemplars.test.ts, which runs validateSubject on
+  // the extracted subject of every branch and language.
+  const subject = {
+    es: hasHeader ? `${SUBJECT_HEADER_PREFIX}Affirm: Perfiles Staff en Card` : "Perfiles Staff en pagos, fraude e identidad",
+    en: hasHeader ? `${SUBJECT_HEADER_PREFIX}Affirm: Staff roles in Card` : "Staff engineering for payments and fraud",
+  };
   // The Spanish closing ask is CONDITIONAL ("¿Tendrías...?"), not future indicative ("¿Tendrás...?"), and it opens its
   // question. These drafts go to Argentina and the rest of Latin America, and prospect-facing copy is neutral
   // professional Spanish, not Rioplatense: "¿Tendrás 15 minutos?" is read as colloquial here and as presuming the
@@ -358,13 +376,13 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   if (language === "es") {
     return isEmail
       ? `Reference style (do not copy verbatim, tone example only, in Spanish, for a FIRST email with no prior history):
-{"subject": "Avalith <-> Affirm: Perfiles Staff en Card", "body": "Hola Gonzalo,\\n\\nLeí con atención las cuatro búsquedas abiertas de Affirm en Card, Fraud, Identity y Payments. Todas son Staff o Lead, y tres aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al suyo, podría trabajar mientras sus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
+{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\nLeí con atención las cuatro búsquedas abiertas de Affirm en Card, Fraud, Identity y Payments. Todas son Staff o Lead, y tres aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al suyo, podría trabajar mientras sus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
       : `Reference style (do not copy verbatim, this is a tone example only, in Spanish, for a FIRST outreach with no prior history):
 "Hola Gonzalo, un gusto saludarte. Soy ${signOff}. Leí las búsquedas de Affirm en Card, Fraud e Identity: todas son Staff o Lead y varias aclaran que el rol es práctico, no de gestión. Es una búsqueda de dueños técnicos, no se terceriza, así que no te voy a proponer eso. Lo que las descripciones sí mencionan son integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades: un frente definido en el que un equipo dedicado nuestro podría trabajar. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
   }
   return isEmail
     ? `Reference style (do not copy verbatim, tone example only, in English, for a FIRST email with no prior history):
-{"subject": "Avalith <-> Affirm: Staff roles in Card", "body": "Hi Gonzalo,\\n\\nI read Affirm's four open searches across Card, Fraud, Identity and Payments closely. Every one is Staff or Lead level, and three say outright that the role is hands-on rather than people management. That is less a search for extra hands than for technical owners, and that profile is not something you outsource, so I am not going to propose it.\\n\\nWhat the descriptions do keep returning to is something different: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined workstream a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
+{"subject": "${subject.en}", "body": "Hi Gonzalo,\\n\\nI read Affirm's four open searches across Card, Fraud, Identity and Payments closely. Every one is Staff or Lead level, and three say outright that the role is hands-on rather than people management. That is less a search for extra hands than for technical owners, and that profile is not something you outsource, so I am not going to propose it.\\n\\nWhat the descriptions do keep returning to is something different: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined workstream a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
     : `Reference style (do not copy verbatim, this is a tone example only, in English, for a FIRST outreach with no prior history):
 "Hi Gonzalo, good to meet you. I'm ${signOff}. I read Affirm's open roles across Card, Fraud and Identity: all are Staff or Lead level and several say the role is hands-on, not management. That is a search for technical owners, which is not something you outsource, so I won't pitch that. What the ads do keep mentioning is integrations with processors and identity providers, each with its own APIs and quirks: a defined workstream a dedicated team of ours could work on. Open to a 15-minute chat next week?"`;
 }
@@ -411,7 +429,8 @@ export function buildOutreachMessagePrompt(
 ): OutreachMessagePrompt {
   const { contact, company, history, historySource = "linkedin", notes = [], senderName, senderTitle, language, channel, purpose = "first", signatureFollows = false, subjectOnly } = input;
   // Same precedence as summarizeHiring and as subjectRuleOptions (generateMessage.ts): all three must agree on whether a name exists.
-  const subjectRule = nonBlank(company?.displayName) ?? nonBlank(contact.companyName) ? SUBJECT_RULE_WITH_HEADER : SUBJECT_RULE_NO_COMPANY;
+  const hasHeader = subjectCompanyName(company, contact.companyName) !== null;
+  const subjectRule = hasHeader ? SUBJECT_RULE_WITH_HEADER : SUBJECT_RULE_NO_COMPANY;
   const fullName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
   const firstName = contact.firstName || fullName;
   /**
@@ -472,7 +491,7 @@ export function buildOutreachMessagePrompt(
     ? "Do NOT sign off. Do not write any closing name, title or company line, and do not add a closing salutation such as \"Saludos\" or \"Best regards\": the sender's signature block is appended automatically below the body, so a name line would duplicate it. End the body with the closing ask."
     : `Sign off with the sender's name only: "${signOff}". Do not add a generic closing line like "Saludos" beyond the name itself if the reference style doesn't need it.`;
 
-  const referenceStyle = referenceStyleFor(isEmail, language, omitSignOff, signOff);
+  const referenceStyle = referenceStyleFor(isEmail, language, omitSignOff, signOff, hasHeader);
 
   const rejected = (subjectOnly?.rejectedSubjects ?? []).map((x) => x.trim()).filter((x) => x !== "");
 
