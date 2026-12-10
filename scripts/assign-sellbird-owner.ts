@@ -89,7 +89,10 @@ async function main() {
     let gate = "";
     if (!skip) {
       const postings = await getCompanyPostingsForKey(c.company_key);
-      const refusal = companyFactRefusal(c.company, postings);
+      // EXACTLY what `draftOne` passes (src/lib/prospecting/consumer.ts): the company table's display name first, the
+      // person's own `company` only as a fallback. Passing `c.company` alone invents a `no_company_name` refusal for a
+      // leader whose person row has no company while the company row has a good name - production accepts that row.
+      const refusal = companyFactRefusal(postings?.displayName ?? c.company, postings);
       gate = `latam=${postings?.latamCount ?? "-"} us=${postings?.usCount ?? "-"} `;
       if (refusal) skip = `planner would refuse: ${refusal}`;
     }
