@@ -17,6 +17,9 @@
 // prefix. It inherits step 1's subject, so validating step 1 validates both. Measured on production 2026-12-04: 36 of 88
 // rows were step-2 reminders (30 starting "Re:"), 41% of the population, all reporting the shape failure by construction.
 //
+// The step filter also drops 6 of the 36 step-2 rows that do NOT start with "Re:": older, model-chosen subjects. That history is
+// out of this measure by decision, not by accident.
+//
 // ONE DIVERGENCE THIS MEASUREMENT CANNOT AVOID. The generator takes the hiring company's name from getCompanyPostingsForKey,
 // which returns null unless the company has open, fresh IT postings (src/lib/hiring/queries.ts); this loader takes
 // target_company.display_name whenever a row exists, and it reads CURRENT values, not the values at generated_at. A company

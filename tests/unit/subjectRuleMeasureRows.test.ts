@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { judgeRow, toSubjectRow } from "../../scripts/measure/subject-rule-judge";
-import { buildSubjectHeader, validateSubject } from "@/lib/outreach/subjectRules";
+import { buildSubjectHeader, subjectHeaderCeiling, validateSubject } from "@/lib/outreach/subjectRules";
 
 const raw = (over: Partial<Parameters<typeof toSubjectRow>[0]> = {}) => ({
   subject: `${buildSubjectHeader("Affirm")}Backend en Card`,
@@ -85,4 +85,52 @@ test("a half with no header-format row prints the rate as not applicable and sti
   assert.match(text, /= n\/a \(no row is in the format yet\)/);
   assert.match(text, /1 {2}banned_phrase:capacidad senior/);
   assert.doesNotMatch(text, /100%|= 0%/);
+});
+
+// The incident behind four sent emails: a subject ending "para Avalith". On a row WITH a company name and a broken shape the
+// validator reports it as avalith_outside_header (the whole line is "after the header"), which an earlier bucket counted nowhere.
+// Mutation: dropping avalith_outside_header from the content kinds.
+test("a company row with no header and a subject ending 'para Avalith' lands in the content bucket", () => {
+  const s = summarizeSubjectRows([rowOf("Backend en Card para Avalith")]);
+  assert.equal(s.content.get("avalith_outside_header"), 1);
+});
+
+// Mutation: dropping company_headline from the content kinds; the no-headline rule predates the header and reads the whole line.
+test("a company row with no header whose line is a headline about the company lands in the content bucket", () => {
+  assert.equal(summarizeSubjectRows([rowOf("Affirm abre backend")]).content.get("company_headline"), 1);
+});
+
+// Mutation: "in the header format" decided by the prefix alone, which counts a row the validator judged by the OTHER branch.
+test("a company-less row that starts with the header is not header-format, and its names_avalith is a content violation", () => {
+  const s = summarizeSubjectRows([rowOf(`${buildSubjectHeader("Affirm")}Backend en Card`, { person_company: null })]);
+  assert.equal(s.inHeaderFormat, 0);
+  assert.equal(s.headerFormatRate, null);
+  assert.equal(s.content.get("names_avalith"), 1);
+  assert.equal(s.withoutCompanyName, 1);
+});
+
+// Mutation: counting content only for rows outside the format.
+test("a header-format row with a banned phrase also appears in the content bucket", () => {
+  const s = summarizeSubjectRows([rowOf(`${buildSubjectHeader("Affirm")}Squads nearshore`)]);
+  assert.equal(s.inHeaderFormat, 1);
+  assert.equal(s.content.get("banned_phrase:squads"), 1);
+  assert.equal(s.content.get("banned_phrase:nearshore"), 1);
+});
+
+// Mutation: counting violations instead of rows in the numerator.
+test("a header-format row with several violations counts once in the breaking total", () => {
+  const s = summarizeSubjectRows([rowOf(`${buildSubjectHeader("Affirm")}Squads nearshore?`)]);
+  assert.ok(s.headerFormat.size >= 3);
+  assert.equal(s.headerFormatBreaking, 1);
+  assert.equal(s.headerFormatRate, 1);
+});
+
+// Mutation: one "too_long" label over three different thresholds, a count nobody can act on.
+test("too_long is labelled with the threshold it was measured against", () => {
+  const headerless = rowOf("a".repeat(61), { person_company: null });
+  const withCompany = rowOf("a".repeat(subjectHeaderCeiling("Affirm") + 1));
+  const s = summarizeSubjectRows([headerless, withCompany]);
+  assert.equal(s.content.get("too_long:max60"), 1);
+  assert.equal(s.content.get(`too_long:max${subjectHeaderCeiling("Affirm")}`), 1);
+  assert.equal(s.content.has("too_long"), false);
 });
