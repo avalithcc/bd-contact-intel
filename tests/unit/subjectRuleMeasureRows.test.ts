@@ -48,3 +48,30 @@ test("generated_at comes back as a Date whether the driver gave a string or a Da
 test("a header naming another company than the one on the row is still caught", () => {
   assert.deepEqual(judgeRow(toSubjectRow(raw({ subject: `${buildSubjectHeader("Otra Cosa")}Backend en Card` }))).map((v) => v.kind), ["wrong_company"]);
 });
+
+// The headline of the violations script must not read a not-yet-deployed format as a catastrophe. Rows are built through the
+// real producer (toSubjectRow) and the real header builder.
+import { summarizeSubjectRows } from "../../scripts/measure/subject-rule-judge";
+
+const rowOf = (subject: string, over: Partial<Parameters<typeof toSubjectRow>[0]> = {}) => toSubjectRow(raw({ subject, ...over }));
+
+// Mutation: counting a pre-format subject's wrong_shape:prefix as a rule break in the rate, so the rate reads 100% before deploy.
+test("while no subject carries the header, the header-format rate is not applicable and the shape failure is not a content violation", () => {
+  const s = summarizeSubjectRows([rowOf("Backend senior para tu equipo"), rowOf("Capacidad senior para tu equipo")]);
+  assert.equal(s.population, 2);
+  assert.equal(s.inHeaderFormat, 0);
+  assert.equal(s.headerFormatBreaking, 0);
+  assert.equal(s.headerFormatRate, null);
+  assert.equal(s.content.get("banned_phrase:capacidad senior"), 1);
+  assert.ok(![...s.content.keys()].some((k) => k.startsWith("wrong_shape")), "a shape failure is not a content violation");
+});
+
+// Mutation: computing the rate over every row instead of the rows that are in the format.
+test("the header-format rate is computed over the header-format rows only", () => {
+  const good = rowOf(`${buildSubjectHeader("Affirm")}Backend en Card`);
+  const bad = rowOf(`${buildSubjectHeader("Affirm")}Squads nearshore`);
+  const s = summarizeSubjectRows([good, bad, rowOf("Capacidad senior para tu equipo")]);
+  assert.equal(s.inHeaderFormat, 2);
+  assert.equal(s.headerFormatBreaking, 1);
+  assert.equal(s.headerFormatRate, 0.5);
+});

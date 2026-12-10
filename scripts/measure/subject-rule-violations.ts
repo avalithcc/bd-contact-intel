@@ -1,40 +1,19 @@
-// Read-only: what share of live sequence subjects break the subject rule, judged by the SAME validator the generator
-// now enforces (src/lib/outreach/subjectRules.ts).
+// Read-only: how the live step-1 sequence subjects fare against the subject rule, judged by the SAME validator the generator
+// enforces (src/lib/outreach/subjectRules.ts).
 //
-// This exists because the previous attempt to fix vendor-vocabulary subjects shipped with no way to tell whether it
-// had worked. It had not: the rule sat in the prompt for weeks while roughly 4 in 10 live subjects broke it, and that
-// only surfaced when the owner read his own outbox. Run this before and after a prompt change.
+// This exists because an earlier fix for vendor-vocabulary subjects shipped with no way to tell whether it had worked. It had
+// not: the rule sat in the prompt for weeks while a large share of live subjects broke it, and that only surfaced when the
+// owner read his own outbox. Run this before and after a prompt change.
+//
+// THE OUTPUT IS SPLIT ON PURPOSE. A subject generated before the header format was deployed cannot satisfy it and reports
+// wrong_shape:prefix by construction, so a single "share breaking the rule" reads as a catastrophe that is an artifact (52 of 52
+// before deploy). The shape result is therefore reported as how many rows are in the format at all, the rate is computed over
+// THOSE rows only (not applicable while there are none), and the content rules, which applied before the format, are counted
+// across all rows. Rows are step 1 only: see subject-rule-rows.ts, which also records the one divergence it cannot avoid.
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import type { SubjectViolation } from "@/lib/outreach/subjectRules";
-import { judgeRow, loadSubjectRows } from "./subject-rule-rows";
-
-function label(v: SubjectViolation): string {
-  switch (v.kind) {
-    case "banned_phrase":
-      return `banned_phrase:${v.term}`;
-    case "banned_word_pair":
-      return `banned_word_pair:${v.terms.join("+")}`;
-    case "too_long":
-      return "too_long";
-    case "names_avalith":
-      return "names_avalith";
-    case "topic_too_long":
-      return "topic_too_long";
-    case "wrong_shape":
-      return `wrong_shape:${v.detail}`;
-    case "wrong_company":
-      return "wrong_company";
-    case "avalith_outside_header":
-      return "avalith_outside_header";
-    case "names_sender":
-      return "names_sender";
-    case "asks_a_question":
-      return "asks_a_question";
-    case "company_headline":
-      return "company_headline";
-  }
-}
+import { loadSubjectRows } from "./subject-rule-rows";
+import { summarizeSubjectRows } from "./subject-rule-judge";
 
 async function main() {
   await db.execute(sql`set session characteristics as transaction read only`);
@@ -42,28 +21,23 @@ async function main() {
   // Each row carries the company name the prompt was given, so a header subject is judged as a header subject.
   const rows = await loadSubjectRows("desc");
 
-  const counts = new Map<string, number>();
-  let bad = 0;
-  const offenders: string[] = [];
-
+  const sum = summarizeSubjectRows(rows);
+  console.log(`population: ${sum.population} step-1 subjects (${sum.withoutCompanyName} with no company name, judged by the headerless branch)`);
+  console.log(`\nin the header format "Avalith <-> Company: topic": ${sum.inHeaderFormat}`);
+  console.log("  a subject generated before the format is deployed cannot satisfy it and reports wrong_shape:prefix by construction.");
+  const rate = sum.headerFormatRate === null ? "n/a (no row is in the format yet)" : `${Math.round(sum.headerFormatRate * 1000) / 10}%`;
+  console.log(`  rule-breaking rate over the header-format rows: ${sum.headerFormatBreaking} of ${sum.inHeaderFormat} = ${rate}`);
+  for (const [kind, n] of [...sum.headerFormat.entries()].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(4)}  ${kind}`);
+  console.log("\ncontent violations across ALL rows (banned vocabulary, question mark, sender name, Avalith in a headerless subject, length):");
+  for (const [kind, n] of [...sum.content.entries()].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(4)}  ${kind}`);
+  console.log("\nsample subjects with a content violation:");
+  let shown = 0;
   for (const r of rows) {
-    const violations = judgeRow(r);
-    if (violations.length === 0) continue;
-    bad += 1;
-    if (offenders.length < 15) offenders.push(`[${r.subject.length}] ${r.subject}`);
-    for (const v of violations) counts.set(label(v), (counts.get(label(v)) ?? 0) + 1);
+    if (shown >= 15) break;
+    if (summarizeSubjectRows([r]).content.size === 0) continue;
+    shown += 1;
+    console.log(`  [${r.subject.length}] ${r.subject}`);
   }
-
-  const pct = rows.length > 0 ? Math.round((bad / rows.length) * 1000) / 10 : 0;
-  const headerless = rows.filter((r) => r.companyName === null).length;
-  console.log(`live subjects: ${rows.length} (${headerless} with no company name, judged by the headerless branch)`);
-  console.log(`breaking the rule: ${bad} (${pct}%)`);
-  console.log("\nby violation:");
-  for (const [kind, n] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
-    console.log(`  ${String(n).padStart(4)}  ${kind}`);
-  }
-  console.log("\nsample offenders:");
-  for (const o of offenders) console.log(`  ${o}`);
 
   process.exit(0);
 }
