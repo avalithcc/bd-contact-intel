@@ -123,7 +123,7 @@ test("the subject rule fixes the header, limits the topic, and bans the vendor v
   assert.match(subjectRule, /Never name the sender in the subject/);
   // The numbers are the ones computed for THIS company, the same function the validator reads.
   assert.match(subjectRule, new RegExp(`The topic is at most ${subjectTopicBudget("Affirm")} characters`));
-  assert.match(subjectRule, new RegExp(`never over ${subjectHeaderCeiling("Affirm")}`));
+  assert.match(subjectRule, new RegExp(`the whole subject lands at ${subjectHeaderCeiling("Affirm")} characters or fewer on its own`));
   assert.match(subjectRule, /the header is written for you, not chosen by you/);
   assert.ok(!/NOUN FRAGMENT|NEVER name Avalith/.test(subjectRule), "the reversed 2026-11-17 wording is back");
   // "oportunidad" and "opportunity" are deliberately absent: the owner removed both on 2026-11-18, because his approved
@@ -211,7 +211,7 @@ test("the subject rule states the topic budget and ceiling computed from THIS co
     const subjectRule = rule(buildOutreachMessagePrompt(input).system, 12);
     const budget = subjectTopicBudget(companyName);
     assert.match(subjectRule, new RegExp(`The topic is at most ${budget} characters`), `${companyName.length} characters`);
-    assert.match(subjectRule, new RegExp(`the whole subject is never over ${subjectHeaderCeiling(companyName)}`), `${companyName.length} characters`);
+    assert.match(subjectRule, new RegExp(`the whole subject lands at ${subjectHeaderCeiling(companyName)} characters or fewer on its own`), `${companyName.length} characters`);
     // The shape examples teach no topic longer than the budget the rule states, even at the 20-character floor.
     const quoted = [...subjectRule.matchAll(/"([^"]+)"/g)].map((m) => m[1]!).filter((q) => q.startsWith(SUBJECT_HEADER_PREFIX) && !q.includes("{"));
     for (const q of quoted) assert.ok(q.slice(q.indexOf(": ") + 2).length <= budget, `shape example topic exceeds the stated budget of ${budget}: ${q}`);

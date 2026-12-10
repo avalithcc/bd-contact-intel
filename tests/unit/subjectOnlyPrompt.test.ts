@@ -48,7 +48,7 @@ describe("the subject-only prompt", () => {
   it("keeps the subject rule in both modes: the rule is the whole point of regenerating one", () => {
     const only = buildOutreachMessagePrompt({ ...base, subjectOnly: { existingBody: BODY } }).system;
     assert.ok(only.includes("vendor vocabulary"));
-    assert.ok(only.includes(`never over ${subjectHeaderCeiling(base.contact.companyName!)}`));
+    assert.ok(only.includes(`lands at ${subjectHeaderCeiling(base.contact.companyName!)} characters or fewer`));
   });
 });
 
@@ -73,7 +73,7 @@ describe("the subject-only prompt when a subject is being replaced", () => {
   it("keeps every subject rule in the system prompt", () => {
     const plain = buildOutreachMessagePrompt({ ...base, subjectOnly: { existingBody: BODY } }).system;
     assert.equal(withOld().system, plain);
-    assert.ok(plain.includes("vendor vocabulary") && plain.includes(`never over ${subjectHeaderCeiling(base.contact.companyName!)}`));
+    assert.ok(plain.includes("vendor vocabulary") && plain.includes(`lands at ${subjectHeaderCeiling(base.contact.companyName!)} characters or fewer`));
   });
 
   it("is unchanged when there is no current subject", () => {
