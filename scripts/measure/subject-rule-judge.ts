@@ -38,15 +38,27 @@ export function violationLabel(v: SubjectViolation): string {
       return `banned_word_pair:${v.terms.join("+")}`;
     case "wrong_shape":
       return `wrong_shape:${v.detail}`;
+    // The threshold is part of the label: the same kind is measured against 60 (headerless), against the per-name ceiling
+    // (a company row whose shape is broken), and never fires on a well-shaped row. One label over three maxima cannot be acted on.
+    case "too_long":
+      return `too_long:max${v.max}`;
     default:
       return v.kind;
   }
 }
 
-// The rules that applied BEFORE the header format existed, so they are meaningful on every row: the validator falls back to
-// the whole line for them when the shape is broken. The shape rules (wrong_shape, wrong_company, avalith_outside_header,
-// topic_too_long, company_headline) only mean something on a row that is in the format.
-const CONTENT_KINDS: ReadonlySet<SubjectViolation["kind"]> = new Set(["banned_phrase", "banned_word_pair", "too_long", "names_avalith", "names_sender", "asks_a_question"]);
+// THE CRITERION for the content bucket: a violation kind belongs here when the validator evaluates it over the WHOLE LINE on a
+// row whose shape is broken, AND the rule predates the header format. Such a rule is meaningful on every row, in-format or not.
+//   in:  banned_phrase, banned_word_pair, names_sender, asks_a_question, company_headline - all read the topic, which on a
+//        broken shape is the whole line, and all predate the header.
+//   in:  too_long - the whole line against 60 (headerless) or the per-name ceiling (broken shape); labelled with its max.
+//   in:  names_avalith - the headerless branch's "para Avalith" check.
+//   in:  avalith_outside_header - the same incident on a row WITH a company name: with no recognizable header the whole line
+//        is "after" it, so "para Avalith" is caught by design (subjectRules.ts). Leaving it out hid one of two live incidents.
+//   out: wrong_shape - it IS the format; a row written before the format breaks it by construction.
+//   out: wrong_company - needs a parsed company segment, which a broken shape does not have.
+//   out: topic_too_long - needs a parsed topic, and exists only because of the header.
+const CONTENT_KINDS: ReadonlySet<SubjectViolation["kind"]> = new Set(["banned_phrase", "banned_word_pair", "too_long", "names_avalith", "avalith_outside_header", "company_headline", "names_sender", "asks_a_question"]);
 
 export interface SubjectSummary {
   population: number;
@@ -71,7 +83,9 @@ export function summarizeSubjectRows(rows: readonly SubjectRow[]): SubjectSummar
     for (const v of violations) {
       if (CONTENT_KINDS.has(v.kind)) content.set(violationLabel(v), (content.get(violationLabel(v)) ?? 0) + 1);
     }
-    if (!r.subject.startsWith(SUBJECT_HEADER_PREFIX)) continue;
+    // "In the header format" means what the validator's branch choice means: a company name on file AND the prefix. A row with no
+    // company name is judged by the headerless branch whatever it starts with, so it stays out of this rate.
+    if (r.companyName === null || !r.subject.startsWith(SUBJECT_HEADER_PREFIX)) continue;
     inHeaderFormat += 1;
     if (violations.length > 0) headerFormatBreaking += 1;
     for (const v of violations) headerFormat.set(violationLabel(v), (headerFormat.get(violationLabel(v)) ?? 0) + 1);
