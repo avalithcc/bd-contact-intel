@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
 import { subjectRuleOptions } from "@/lib/outreach/generateMessage";
-import { SUBJECT_HEADER_PREFIX, validateSubject } from "@/lib/outreach/subjectRules";
+import { SUBJECT_HEADER_PREFIX, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
 import { CASES } from "./fixtures/messagePromptCases";
 
 const BASE = CASES["email-es-cold"];
@@ -199,6 +199,23 @@ for (const language of ["es", "en"] as const) {
       assert.doesNotMatch(withoutAsk, /\b(dos|tres|cuatro|cinco|seis|two|three|four|five|six)\b/i, "a spelled-out count in the exemplar body");
       const areas = ["Card", "Fraud", "Identity", "Payments"].filter((a) => new RegExp(`\\b${a}\\b`).test(text));
       assert.deepEqual(areas, ["Fraud"], "the body must name the ONE area the hook rests on");
+    });
+  }
+}
+
+// The exemplar sits beside a rule that states THIS contact's topic budget, which shrinks with a long company name and stops at a
+// 20-character floor. Every case above uses "Affirm" (budget 30), so an exemplar topic of 22 passed while a contact with a
+// 39-character name was told "at most 20" next to an example showing 22. Mutation: a longer exemplar topic.
+for (const language of ["es", "en"] as const) {
+  for (const length of [31, 38, 39, 45, 60]) {
+    test(`the ${language} exemplar topic fits the budget stated to a contact whose company name has ${length} characters`, () => {
+      const companyName = "x".repeat(length);
+      const input = { ...BASE, language, channel: "email" as const, signatureFollows: true, contact: { ...BASE.contact, companyName } };
+      const system = buildOutreachMessagePrompt(input).system;
+      const block = system.split("Reference style")[1].split("\n").slice(1).join("\n").trim();
+      const { subject } = JSON.parse(block) as { subject: string };
+      const topic = subject.slice(subject.indexOf(": ") + 2);
+      assert.ok(topic.length <= subjectTopicBudget(companyName), `exemplar topic "${topic}" is ${topic.length} characters; this contact's budget is ${subjectTopicBudget(companyName)}`);
     });
   }
 }

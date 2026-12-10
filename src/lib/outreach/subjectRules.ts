@@ -48,8 +48,9 @@ export const SUBJECT_MAX_CHARS = 72;
 /** The editorial limit on the topic after "Avalith <-> Company: ", for a name short enough to leave the room. */
 export const SUBJECT_TOPIC_MAX_CHARS = 30;
 /**
- * The least room a topic is ever given, however long the company name. DELIBERATE: a name of 53+ characters leaves under 20
- * characters of topic inside 72, and the floor lets the WHOLE subject run past 72 instead. A subject slightly over the
+ * The least room a topic is ever given, however long the company name. The budget is 58 minus the name length, so it
+ * reaches 20 at a 38-character name. DELIBERATE: a name of 39+ characters leaves under 20 characters of topic inside 72,
+ * and the floor lets the WHOLE subject run past 72 instead. A subject slightly over the
  * ceiling is worse than nothing only on paper; a contact whose every draft fails forever (no topic can fit) is worse in
  * practice. See `subjectHeaderCeiling`, which is why the whole-line ceiling is not a bare SUBJECT_MAX_CHARS.
  */
