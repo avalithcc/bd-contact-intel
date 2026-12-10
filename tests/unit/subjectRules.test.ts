@@ -63,10 +63,15 @@ describe("validateSubject, against subjects that actually shipped", () => {
     assert.equal(pair.length, 0, "the exact phrase already covers it");
   });
 
-  it("rejects a subject over the whole-line ceiling", () => {
-    const subject = subjectFor("Flybondi", "a".repeat(SUBJECT_MAX_CHARS));
-    const violations = validateSubject(subject, { companyName: "Flybondi" });
-    assert.ok(violations.some((v) => v.kind === "too_long" && v.max === subjectHeaderCeiling("Flybondi")));
+  it("rejects a subject with a broken shape that runs over the whole-line ceiling, as too_long alone", () => {
+    const ceiling = subjectHeaderCeiling("Flybondi");
+    const noPrefix = "a".repeat(ceiling + 1);
+    assert.deepEqual(
+      validateSubject(noPrefix, { companyName: "Flybondi" }).filter((v) => v.kind === "too_long"),
+      [{ kind: "too_long", length: ceiling + 1, max: ceiling }],
+    );
+    const noSeparator = `${SUBJECT_HEADER_PREFIX}${"a".repeat(ceiling)}`;
+    assert.ok(validateSubject(noSeparator, { companyName: "Flybondi" }).some((v) => v.kind === "too_long" && v.max === ceiling));
   });
 
   it("rejects selling to ourselves: Avalith as the recipient is both a wrong company and Avalith outside the header", () => {
@@ -106,30 +111,37 @@ describe("validateSubject, against subjects the rule wants", () => {
     assert.deepEqual(validateSubject(subjectFor("Affirm", "Reforzar ingenieria a tiempo"), { companyName: "Affirm" }), []);
   });
 
-  it("accepts a subject exactly at the ceiling and rejects one character more", () => {
-    // A 31-character company is the measured worst case: its header is 14 + 31 = 45, so the topic budget is 72 - 45 = 27
-    // and the ceiling is exactly the whole-line 72.
+  it("accepts a topic exactly at the budget of the measured worst-case 31-character name and rejects one more with topic_too_long alone", () => {
+    // Header 14 + 31 = 45, so the budget is 72 - 45 = 27 and a full topic lands exactly on the whole-line 72.
     const company = "Tecnosoftware".padEnd(31, "x");
     assert.equal(subjectTopicBudget(company), 27);
     assert.equal(subjectHeaderCeiling(company), SUBJECT_MAX_CHARS);
     const atLimit = subjectFor(company, "a".repeat(27));
     assert.equal(atLimit.length, SUBJECT_MAX_CHARS);
     assert.deepEqual(validateSubject(atLimit, { companyName: company }), []);
-    const over = validateSubject(`${atLimit}a`, { companyName: company });
-    assert.deepEqual(over, [
-      { kind: "too_long", length: SUBJECT_MAX_CHARS + 1, max: SUBJECT_MAX_CHARS },
-      { kind: "topic_too_long", length: 28, max: 27 },
+    assert.deepEqual(validateSubject(`${atLimit}a`, { companyName: company }), [{ kind: "topic_too_long", length: 28, max: 27 }]);
+  });
+
+  it("accepts a topic exactly at the topic limit and rejects one character more with topic_too_long alone", () => {
+    const atLimit = subjectFor("Affirm", "a".repeat(SUBJECT_TOPIC_MAX_CHARS));
+    assert.deepEqual(validateSubject(atLimit, { companyName: "Affirm" }), []);
+    assert.deepEqual(validateSubject(`${atLimit}a`, { companyName: "Affirm" }), [
+      { kind: "topic_too_long", length: SUBJECT_TOPIC_MAX_CHARS + 1, max: SUBJECT_TOPIC_MAX_CHARS },
     ]);
   });
 
-  it("accepts a topic exactly at the topic limit and rejects one character more", () => {
-    const atLimit = subjectFor("Affirm", "a".repeat(SUBJECT_TOPIC_MAX_CHARS));
-    assert.deepEqual(validateSubject(atLimit, { companyName: "Affirm" }), []);
-    const over = validateSubject(`${atLimit}a`, { companyName: "Affirm" });
-    assert.deepEqual(over, [
-      { kind: "too_long", length: atLimit.length + 1, max: subjectHeaderCeiling("Affirm") },
-      { kind: "topic_too_long", length: SUBJECT_TOPIC_MAX_CHARS + 1, max: SUBJECT_TOPIC_MAX_CHARS },
-    ]);
+  // The invariant, not an example: with the ceiling defined as header + budget, a well-shaped subject over the ceiling IS a
+  // topic over its budget, so two violations for it would be one rule stated twice (and a too_long that cannot fire alone).
+  it("a well-shaped header subject never reports too_long, and never too_long together with topic_too_long, at any name or topic length", () => {
+    for (let n = 4; n <= 60; n++) {
+      const name = "x".repeat(n);
+      const budget = subjectTopicBudget(name);
+      for (const topicLength of [1, budget - 1, budget, budget + 1, budget + 10, budget + 60]) {
+        const k = kinds(subjectFor(name, "a".repeat(topicLength)), { companyName: name });
+        assert.ok(!k.includes("too_long"), `too_long fired on a well-shaped subject: name ${n}, topic ${topicLength}`);
+        assert.equal(k.includes("topic_too_long"), topicLength > budget, `name ${n}, topic ${topicLength}: ${k.join()}`);
+      }
+    }
   });
 });
 
@@ -169,7 +181,7 @@ describe("the topic budget: one number, computed from the company name, shared b
     const name = "x".repeat(60);
     assert.equal(subjectHeaderCeiling(name), 94);
     assert.deepEqual(validateSubject(subjectFor(name, "a".repeat(20)), { companyName: name }), []);
-    assert.deepEqual(validateSubject(subjectFor(name, "a".repeat(21)), { companyName: name }).map((v) => v.kind), ["too_long", "topic_too_long"]);
+    assert.deepEqual(validateSubject(subjectFor(name, "a".repeat(21)), { companyName: name }).map((v) => v.kind), ["topic_too_long"]);
   });
 
   it("tells the retry how far to shorten the topic", () => {

@@ -63,7 +63,11 @@ export function subjectTopicBudget(companyName: string): number {
 
 /**
  * The ceiling on the whole header-branch subject for this company: the header plus the topic budget. At most 72 for every
- * name that leaves the room, and above 72 only through the floor above. `too_long` stays as the whole-line backstop.
+ * name that leaves the room, and above 72 only through the floor above.
+ *
+ * This is NOT a second length rule. For a well-shaped subject the topic budget already bounds the line, so the validator
+ * measures the line against this ceiling only when the shape is broken and there is no topic to isolate. The prompt
+ * states it as the consequence of the topic limit, not as something else the model must satisfy.
  */
 export function subjectHeaderCeiling(companyName: string): number {
   return buildSubjectHeader(companyName).length + subjectTopicBudget(companyName);
@@ -244,14 +248,23 @@ export function validateSubject(subject: string, opts: { senderName?: string | n
     }
   }
 
-  const ceiling = subjectHeaderCeiling(recipient);
-  if (subject.length > ceiling) {
-    violations.push({ kind: "too_long", length: subject.length, max: ceiling });
-  }
-  // Only a parsed topic is measured against the topic limit: a subject with no header already reports wrong_shape.
+  // ONE LENGTH RULE PER BRANCH, and this is why. `splitSubject` gives the topic everything after the first ": ", so a
+  // well-shaped subject is exactly header + topic. With the whole-line ceiling defined as header + budget, "the line is
+  // over the ceiling" and "the topic is over its budget" are then the SAME predicate: one mistake reported twice, and a
+  // `too_long` that can never fire on its own. The earlier draft of this file shipped both and the review caught it -
+  // the same defect this PR exists to fix, one level down (see [[redundant-guards-make-an-invariant-untestable]]).
+  //
+  // So: a parsed topic is measured against its budget, and nothing else. The whole line is measured only when there is
+  // NO topic to isolate - no prefix, or a prefix with no separator - which is the one case where `too_long` says
+  // something `topic_too_long` cannot. It stays the backstop for a subject that ignores the shape entirely.
   const topicBudget = subjectTopicBudget(recipient);
-  if (prefixed && companySegment !== null && topic.trim().length > topicBudget) {
-    violations.push({ kind: "topic_too_long", length: topic.trim().length, max: topicBudget });
+  if (prefixed && companySegment !== null) {
+    if (topic.trim().length > topicBudget) {
+      violations.push({ kind: "topic_too_long", length: topic.trim().length, max: topicBudget });
+    }
+  } else {
+    const ceiling = subjectHeaderCeiling(recipient);
+    if (subject.length > ceiling) violations.push({ kind: "too_long", length: subject.length, max: ceiling });
   }
 
   const sender = opts.senderName?.trim();
