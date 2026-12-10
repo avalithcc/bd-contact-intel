@@ -2,7 +2,7 @@ import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { OpenPosting } from "@/lib/hiring/queries";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { OutreachChannel } from "@/lib/outreach/channel";
-import { SUBJECT_HEADER_PREFIX, SUBJECT_MAX_CHARS, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_NO_HEADER_TARGET_MIN_CHARS, SUBJECT_TOPIC_MAX_CHARS, SUBJECT_TOPIC_TARGET_MIN_CHARS, bannedVocabularyPromptLine } from "@/lib/outreach/subjectRules";
+import { SUBJECT_HEADER_PREFIX, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_NO_HEADER_TARGET_MIN_CHARS, SUBJECT_TOPIC_TARGET_MIN_CHARS, bannedVocabularyPromptLine, subjectHeaderCeiling, subjectTopicBudget } from "@/lib/outreach/subjectRules";
 
 // Cap on how many open-role titles get fed into the prompt — a company with
 // hundreds of postings would otherwise blow past a reasonable prompt size
@@ -394,21 +394,23 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
 // rules 5 and 10 forbid inventing client names, and a name listed here could leak into a body as if it were a client.
 // Joined as sub-bullets, the shape rule 13 already uses for a multi-part rule: constraints run together as one
 // paragraph of prose are followed noticeably worse than separated ones, and the subject is the whole point here.
-const SUBJECT_RULE_WITH_HEADER = [
+// A FUNCTION of the company name, because the topic limit is: the same subjectTopicBudget / subjectHeaderCeiling the validator
+// reads, so the number the model is told is the number that is enforced for this contact's company.
+const subjectRuleWithHeader = (companyName: string): string => [
   'The "subject" decides whether the email is opened. It has ONE fixed shape, and the header is written for you, not chosen by you:',
   `The subject is exactly: ${SUBJECT_HEADER_PREFIX}{their company}: {topic}. The header "${SUBJECT_HEADER_PREFIX}{their company}: " is mandatory and always the same: their company is the name on the Company line, copied as it is written there. You choose only the topic.`,
   `Avalith must not appear anywhere after the header: not in the company segment, not in the topic. Never name the sender in the subject either.`,
-  `The topic is at most ${SUBJECT_TOPIC_MAX_CHARS} characters (aim for ${SUBJECT_TOPIC_TARGET_MIN_CHARS}-${SUBJECT_TOPIC_MAX_CHARS}) and the whole subject is never over ${SUBJECT_MAX_CHARS}. Over either is rejected and regenerated.`,
+  `The topic is at most ${subjectTopicBudget(companyName)} characters (aim for ${Math.min(SUBJECT_TOPIC_TARGET_MIN_CHARS, subjectTopicBudget(companyName))}-${subjectTopicBudget(companyName)}) and the whole subject is never over ${subjectHeaderCeiling(companyName)}. Over either is rejected and regenerated.`,
   "The topic names what they are hiring for or the support you would give around it, drawn from the hiring data or the research notes. It is not a question and not a sentence describing an offer.",
   "Never start the topic with the recipient's company as the subject of a verb: a headline about them reads as a newsletter, not as an email written to them.",
   // Generated from SUBJECT_BANNED_PHRASES so the list the model is told and the list enforced after generation cannot
   // drift. They were separate before, and the enforcement half simply did not exist.
   bannedVocabularyPromptLine(),
-  "If no hiring data is available, write the topic from the contact's own area. If the company name is not on file, write the header's company segment from the contact's area instead - never invent a company name and never put Avalith's name there.",
+  "If no hiring data is available, write the topic from the contact's own area.",
   "Sentence case in the topic: no title case, no emoji, no ALL CAPS, no exclamation marks. Correct accents and spelling (\"ingeniería\", not \"ingenieria\").",
-  // The model COPIES SHAPES: every example below follows the mandatory header and keeps its topic within the limit, so the
-  // examples do not teach a longer topic than the rule allows.
-  `Shape examples, for a company called Affirm (shape only, never reuse them verbatim): "${SUBJECT_HEADER_PREFIX}Affirm: Backend en Card y Fraud", "${SUBJECT_HEADER_PREFIX}Affirm: Apoyo en los equipos IT", "${SUBJECT_HEADER_PREFIX}Affirm: Identity y Payments".`,
+  // The model COPIES SHAPES: every example below follows the mandatory header and keeps its topic within the SMALLEST budget
+  // the rule can state (the 20-character floor), so the examples do not teach a longer topic than the rule allows.
+  `Shape examples, for a company called Affirm (shape only, never reuse them verbatim): "${SUBJECT_HEADER_PREFIX}Affirm: Backend en Card", "${SUBJECT_HEADER_PREFIX}Affirm: Apoyo en equipos IT", "${SUBJECT_HEADER_PREFIX}Affirm: Identity y Payments".`,
 ].join("\n   - ");
 
 // The branch is RENDERED, not left for the model to infer: with no company name on file there is nothing for the header
@@ -429,8 +431,9 @@ export function buildOutreachMessagePrompt(
 ): OutreachMessagePrompt {
   const { contact, company, history, historySource = "linkedin", notes = [], senderName, senderTitle, language, channel, purpose = "first", signatureFollows = false, subjectOnly } = input;
   // Same precedence as summarizeHiring and as subjectRuleOptions (generateMessage.ts): all three must agree on whether a name exists.
-  const hasHeader = subjectCompanyName(company, contact.companyName) !== null;
-  const subjectRule = hasHeader ? SUBJECT_RULE_WITH_HEADER : SUBJECT_RULE_NO_COMPANY;
+  const recipientCompany = subjectCompanyName(company, contact.companyName);
+  const hasHeader = recipientCompany !== null;
+  const subjectRule = recipientCompany !== null ? subjectRuleWithHeader(recipientCompany) : SUBJECT_RULE_NO_COMPANY;
   const fullName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
   const firstName = contact.firstName || fullName;
   /**

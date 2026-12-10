@@ -25,6 +25,10 @@
  * Re-captured a THIRD time on 2026-12-03 for the exemplar body only: it enumerated "the four open searches across Card, Fraud,
  * Identity and Payments", the count and whole set rule 4 forbids and the model copies. It now names one area and no count.
  * One line of the system prompt moved per fixture (the Spanish exemplar body); every `prompt` is byte-identical.
+ * Re-captured a FOURTH time on 2026-12-03 for the subject rule only: the topic limit and whole-line ceiling are computed from the
+ * company name (subjectTopicBudget / subjectHeaderCeiling), so "never over 72" became "never over 50" for Affirm; the
+ * unreachable "company name is not on file" sentence left the header rule; the shape examples fit the 20-character floor.
+ * Only the three email goldens moved, three lines each; the LinkedIn goldens and every `prompt` are byte-identical.
  * Previously re-captured on 2026-12-02 for an intentional, owner-approved change to the SYSTEM
  * prompt only: the four exemplars now teach the researched shape and the 90-150 / 60-100 word lengths, rule 4 takes the hook from the
  * research notes (postings data as fallback), rule 14 describes job-ad text, and the subject rule may draw on the notes. The five

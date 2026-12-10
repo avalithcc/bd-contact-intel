@@ -33,18 +33,41 @@ export function buildSubjectHeader(companyName: string): string {
   return `${SUBJECT_HEADER_PREFIX}${companyName.trim()}${SUBJECT_HEADER_SEPARATOR}`;
 }
 
-// LENGTHS, from a measurement. Across the 45 companies the producer can currently reach, the display-name length is
-// min 4, median 8, max 31. The header costs 13 ("Avalith <-> ") + name + 2 (": "), so 23 characters at the median and 46
-// at the worst case. The old 60 ceiling never had to carry a mandatory header; 72 leaves the worst-case header
-// (46) plus a 26-character topic, and a median header (23) plus the full 30. The earlier "72 characters against a ceiling
-// of 60" incident was a subject IGNORING the rule, which is a different thing from a format that needs the room.
+// LENGTHS. The header costs SUBJECT_HEADER_PREFIX + name + ": ", i.e. 14 characters plus the name (pinned by
+// tests/unit/subjectRules.test.ts, which asserts the arithmetic so prose here cannot go stale). The measurement behind these
+// numbers covered the 45 companies the producer can reach (display-name length min 4, median 8, max 31); the contact-record
+// path reaches ANY company name, including 40-to-60-character legal names, which is why the topic limit is computed from the
+// name instead of being one constant. The earlier "72 characters against a ceiling of 60" incident was a subject IGNORING the
+// rule, which is a different thing from a format that needs the room.
 //
-// The ceiling is therefore not the editorial limit any more: the topic is the only part the model chooses, so
-// SUBJECT_TOPIC_MAX_CHARS is the limit that actually shapes the line.
+// ONE SOURCE OF TRUTH: `subjectTopicBudget(companyName)` is the topic limit. The prompt states the number it returns for
+// this contact's company and the validator judges the topic against the same number, so obeying one limit can never violate
+// the other (a fixed 30 against a fixed 72 did: a 30-character name left 28 characters of room).
 /** Ceiling on the whole subject, separate from `MAX_SUBJECT_CHARS` in emailOutputParsing.ts (a 150-char anti-abuse cap). */
 export const SUBJECT_MAX_CHARS = 72;
-/** The editorial limit: the topic after "Avalith <-> Company: ". Over this is rejected and regenerated. */
+/** The editorial limit on the topic after "Avalith <-> Company: ", for a name short enough to leave the room. */
 export const SUBJECT_TOPIC_MAX_CHARS = 30;
+/**
+ * The least room a topic is ever given, however long the company name. DELIBERATE: a name of 53+ characters leaves under 20
+ * characters of topic inside 72, and the floor lets the WHOLE subject run past 72 instead. A subject slightly over the
+ * ceiling is worse than nothing only on paper; a contact whose every draft fails forever (no topic can fit) is worse in
+ * practice. See `subjectHeaderCeiling`, which is why the whole-line ceiling is not a bare SUBJECT_MAX_CHARS.
+ */
+export const SUBJECT_TOPIC_MIN_BUDGET_CHARS = 20;
+
+/** The topic limit for this company: the editorial 30, shrunk so header + topic fit in 72, never under the floor. */
+export function subjectTopicBudget(companyName: string): number {
+  const room = SUBJECT_MAX_CHARS - buildSubjectHeader(companyName).length;
+  return Math.max(SUBJECT_TOPIC_MIN_BUDGET_CHARS, Math.min(SUBJECT_TOPIC_MAX_CHARS, room));
+}
+
+/**
+ * The ceiling on the whole header-branch subject for this company: the header plus the topic budget. At most 72 for every
+ * name that leaves the room, and above 72 only through the floor above. `too_long` stays as the whole-line backstop.
+ */
+export function subjectHeaderCeiling(companyName: string): number {
+  return buildSubjectHeader(companyName).length + subjectTopicBudget(companyName);
+}
 // NO COMPANY NAME ON FILE: two branches exist on purpose, do not simplify them into one. Measured in production on
 // 2026-12-03: of 27,601 live persons, 5,814 have no company name; 4,900 of those are mailable and 19 are already
 // sequence members, and the contact record's "Generar mensaje" button does not refuse them. The header relates Avalith to a
@@ -221,12 +244,14 @@ export function validateSubject(subject: string, opts: { senderName?: string | n
     }
   }
 
-  if (subject.length > SUBJECT_MAX_CHARS) {
-    violations.push({ kind: "too_long", length: subject.length, max: SUBJECT_MAX_CHARS });
+  const ceiling = subjectHeaderCeiling(recipient);
+  if (subject.length > ceiling) {
+    violations.push({ kind: "too_long", length: subject.length, max: ceiling });
   }
   // Only a parsed topic is measured against the topic limit: a subject with no header already reports wrong_shape.
-  if (prefixed && companySegment !== null && topic.trim().length > SUBJECT_TOPIC_MAX_CHARS) {
-    violations.push({ kind: "topic_too_long", length: topic.trim().length, max: SUBJECT_TOPIC_MAX_CHARS });
+  const topicBudget = subjectTopicBudget(recipient);
+  if (prefixed && companySegment !== null && topic.trim().length > topicBudget) {
+    violations.push({ kind: "topic_too_long", length: topic.trim().length, max: topicBudget });
   }
 
   const sender = opts.senderName?.trim();
@@ -281,7 +306,7 @@ export function describeViolations(violations: readonly SubjectViolation[]): str
         case "names_avalith":
           return "it named Avalith, which a subject with no company on file must never do";
         case "topic_too_long":
-          return `its topic was ${v.length} characters, over the maximum of ${v.max} for the part after "Avalith <-> Company: "`;
+          return `its topic was ${v.length} characters, over the maximum of ${v.max} for the part after "Avalith <-> Company: "; shorten the topic to at most ${v.max} characters`;
         case "wrong_shape":
           return {
             prefix: `it did not start with "${SUBJECT_HEADER_PREFIX}"; the subject must read "Avalith <-> {their company}: {topic}"`,
