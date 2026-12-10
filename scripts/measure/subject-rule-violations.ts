@@ -6,7 +6,8 @@
 // only surfaced when the owner read his own outbox. Run this before and after a prompt change.
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
-import { validateSubject, type SubjectViolation } from "@/lib/outreach/subjectRules";
+import type { SubjectViolation } from "@/lib/outreach/subjectRules";
+import { judgeRow, loadSubjectRows } from "./subject-rule-rows";
 
 function label(v: SubjectViolation): string {
   switch (v.kind) {
@@ -38,16 +39,15 @@ function label(v: SubjectViolation): string {
 async function main() {
   await db.execute(sql`set session characteristics as transaction read only`);
 
-  const rows = (await db.execute(sql`
-    select subject, generated_at from sequence_draft where subject is not null order by generated_at desc
-  `)) as unknown as Array<{ subject: string; generated_at: Date }>;
+  // Each row carries the company name the prompt was given, so a header subject is judged as a header subject.
+  const rows = await loadSubjectRows("desc");
 
   const counts = new Map<string, number>();
   let bad = 0;
   const offenders: string[] = [];
 
   for (const r of rows) {
-    const violations = validateSubject(r.subject);
+    const violations = judgeRow(r);
     if (violations.length === 0) continue;
     bad += 1;
     if (offenders.length < 15) offenders.push(`[${r.subject.length}] ${r.subject}`);
@@ -55,7 +55,8 @@ async function main() {
   }
 
   const pct = rows.length > 0 ? Math.round((bad / rows.length) * 1000) / 10 : 0;
-  console.log(`live subjects: ${rows.length}`);
+  const headerless = rows.filter((r) => r.companyName === null).length;
+  console.log(`live subjects: ${rows.length} (${headerless} with no company name, judged by the headerless branch)`);
   console.log(`breaking the rule: ${bad} (${pct}%)`);
   console.log("\nby violation:");
   for (const [kind, n] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
