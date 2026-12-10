@@ -6,7 +6,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
-import { SUBJECT_HEADER_PREFIX } from "@/lib/outreach/subjectRules";
+import { subjectRuleOptions } from "@/lib/outreach/generateMessage";
+import { SUBJECT_HEADER_PREFIX, validateSubject } from "@/lib/outreach/subjectRules";
 import { CASES } from "./fixtures/messagePromptCases";
 
 const BASE = CASES["email-es-cold"];
@@ -152,3 +153,35 @@ test("rule 4 bans promising to absorb the scope of their systems", () => {
   const rule4 = render({}).system.split("\n").find((l) => l.startsWith("4. "))!;
   assert.match(rule4, /never promise to take over, absorb or deliver the scope of their systems/);
 });
+
+// An exemplar outranks a rule, so the exemplar shown next to a rule must itself pass the validator that enforces it.
+// Mutation: referenceStyleFor going back to ONE exemplar subject for every contact, which showed "Avalith <-> Affirm: ..."
+// under the "NEVER name Avalith / never invent a company name" rule of a contact with no company on file (production:
+// 5,814 of 27,601 persons). Not a string check on the prompt: the extracted subject is run through validateSubject.
+const BRANCHES = [
+  { branch: "header", contactCompanyName: "Affirm" as string | null },
+  { branch: "headerless", contactCompanyName: null as string | null },
+] as const;
+
+for (const { branch, contactCompanyName } of BRANCHES) {
+  for (const language of ["es", "en"] as const) {
+    for (const signatureFollows of [true, false]) {
+      test(`the ${language} email exemplar subject passes validateSubject in the ${branch} branch (signatureFollows=${signatureFollows})`, () => {
+        const input = { ...BASE, language, channel: "email" as const, signatureFollows, contact: { ...BASE.contact, companyName: contactCompanyName } };
+        const system = buildOutreachMessagePrompt(input).system;
+        const block = system.split("Reference style")[1].split("\n").slice(1).join("\n").trim();
+        const { subject } = JSON.parse(block) as { subject: string };
+        assert.deepEqual(validateSubject(subject, subjectRuleOptions(input)), [], `exemplar subject "${subject}" breaks the rule it is shown next to`);
+        assert.equal(subject.startsWith(SUBJECT_HEADER_PREFIX), branch === "header", `exemplar subject "${subject}" is the wrong shape for the ${branch} branch`);
+      });
+    }
+
+    // The DM has no subject line, so there is nothing to validate; pin that, so a subject added to the DM exemplar fails here.
+    test(`the ${language} linkedin exemplar has no subject to validate in the ${branch} branch`, () => {
+      const input = { ...BASE, language, channel: "linkedin" as const, contact: { ...BASE.contact, companyName: contactCompanyName } };
+      const system = buildOutreachMessagePrompt(input).system;
+      const block = system.split("Reference style")[1].split("\n").slice(1).join("\n").trim();
+      assert.equal(typeof JSON.parse(block), "string");
+    });
+  }
+}

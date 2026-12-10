@@ -16,6 +16,7 @@ import { generateText } from "ai";
 import { GatewayError } from "@ai-sdk/gateway";
 import {
   buildOutreachMessagePrompt,
+  subjectCompanyName,
   type BuildOutreachMessagePromptInput,
 } from "@/lib/outreach/messagePrompt";
 import { extractOutreachSignals, type OutreachSignal } from "@/lib/outreach/messageSignals";
@@ -103,8 +104,7 @@ export const SUBJECT_RETRY_ATTEMPTS = 2;
  * contact's), because the model copies that name into the "Avalith <-> {company}:" header and the check compares against it.
  */
 export function subjectRuleOptions(input: BuildOutreachMessagePromptInput): { senderName: string; companyName: string | null } {
-  const displayName = input.company?.displayName?.trim();
-  return { senderName: input.senderName, companyName: displayName ? displayName : input.contact.companyName };
+  return { senderName: input.senderName, companyName: subjectCompanyName(input.company, input.contact.companyName) };
 }
 
 /**
