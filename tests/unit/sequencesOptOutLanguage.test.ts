@@ -17,11 +17,16 @@ const SIGNATURE = '<table><tr><td><b>Jane Doe</b><br>BD Lead</td></tr></table>';
 const ADDRESSES = ["mdp", "miami"] as const;
 const LANGUAGES = ["es", "en"] as const;
 
-const ENGLISH = 'To stop receiving these emails, use the link or reply "unsubscribe".';
+// Current since 2026-12-11: each sentence ENDS on the words the link is rendered on, so the HTML part no longer prints
+// the raw URL. That position is load-bearing, not styling — see tests/unit/optOutLinkLabel.test.ts.
+const ENGLISH = 'To stop these emails: reply "unsubscribe" or Email preferences';
+const SPANISH = 'Para no recibir más correos: responde "baja" o Preferencias de correo';
 /** Retired 2026-11-17 but still stripped: replies quoting an email we already sent must not read as a fresh opt-out. */
 const ENGLISH_RETIRED = 'If you would rather not receive further emails from us, use the link below or simply reply with "unsubscribe".';
-const SPANISH = 'Para no recibir más correos, usa el enlace o responde "baja".';
 const SPANISH_RETIRED = 'Si prefieres no recibir más correos nuestros, usa el enlace de abajo o simplemente responde a este mensaje con la palabra "baja".';
+/** Retired 2026-12-11, and the pair every draft generated before that day still carries unreleased. */
+const ENGLISH_RETIRED_LINK = 'To stop receiving these emails, use the link or reply "unsubscribe".';
+const SPANISH_RETIRED_LINK = 'Para no recibir más correos, usa el enlace o responde "baja".';
 
 test("the two sentences are pinned by literal text, and the language keys are exactly es and en", () => {
   assert.equal(OPT_OUT_TEXT.en, ENGLISH);
@@ -247,7 +252,7 @@ test("recall: an opt-out that names a replacement contact is still flagged (the 
  * fresh one and raises a false opt-out on a contact who never asked.
  */
 test("a reply quoting a RETIRED footer sentence is still not an opt-out", () => {
-  for (const retired of [SPANISH_RETIRED, ENGLISH_RETIRED]) {
+  for (const retired of [SPANISH_RETIRED, ENGLISH_RETIRED, SPANISH_RETIRED_LINK, ENGLISH_RETIRED_LINK]) {
     assert.equal(detectOptOutPhrase(`Gracias, lo veo.\n\n${retired}\n${URL_OK}`), null, retired.slice(0, 40));
   }
 });

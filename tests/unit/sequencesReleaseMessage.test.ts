@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appendFooter } from "@/lib/sequences/complianceFooter";
-import { COMPLIANCE_CONFIG, OPT_OUT_TEXT } from "@/lib/sequences/config";
+import { COMPLIANCE_CONFIG, OPT_OUT_LINK_LABEL, OPT_OUT_TEXT } from "@/lib/sequences/config";
 import { buildReleaseMessage, type ReleaseMessageFacts } from "@/lib/sequences/releaseMessage";
 import { buildUnsubscribeUrl, generateUnsubscribeToken } from "@/lib/sequences/unsubscribeToken";
 
@@ -62,7 +62,7 @@ test("signature present: order is message, signature, footer, and the unsubscrib
     const iMessage = h.indexOf("Short &lt;note&gt; &amp; more.");
     const iSig = h.indexOf(sig);
     const iAddr = h.indexOf(COMPLIANCE_CONFIG[address]!.postalAddress);
-    const iOptOut = h.indexOf("use the link");
+    const iOptOut = h.indexOf(OPT_OUT_TEXT.en.slice(0, 20));
     const iLink = h.indexOf(`<a href="${URL_OK}"`);
     assert.ok(iMessage >= 0 && iSig > iMessage && iAddr > iSig && iOptOut > iAddr, `${address}: ${h}`);
     assert.ok(iLink > iOptOut, "the link is last");
@@ -72,7 +72,11 @@ test("signature present: order is message, signature, footer, and the unsubscrib
     const anchors = [...h.matchAll(/<a href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].filter(([, href]) => href.includes("/api/unsubscribe"));
     assert.equal(anchors.length, 1, "exactly one unsubscribe anchor");
     assert.equal(anchors[0]?.[1], URL_OK, "href equals the stored URL exactly");
-    assert.equal(anchors[0]?.[2], URL_OK, "and so does the visible label");
+    // The visible label is OPT_OUT_LINK_LABEL, not the URL (owner request 2026-12-11: the printed URL was ~85 of the
+    // footer's ~220 characters). The href is unchanged, and the URL still reaches a client without HTML through the
+    // text/plain alternative — asserted in the test below and round-tripped in tests/unit/optOutLinkLabel.test.ts.
+    assert.equal(anchors[0]?.[2], OPT_OUT_LINK_LABEL.en, "the visible label is the configured wording");
+    assert.ok(!h.includes(`>${URL_OK}<`), "the raw URL must not be printed anywhere in the HTML");
     assert.equal(h.split(`href="${URL_OK}"`).length - 1, 1);
     assert.ok(!h.includes("<note>"), "message text stays escaped");
   }
@@ -83,7 +87,11 @@ test("the plain-text alternative keeps the order, the dashes line and the raw UR
   const text = plainTextPart(m);
   assert.ok(text.indexOf("Jane Doe") > text.indexOf("Short <note>"));
   assert.ok(text.indexOf("\r\n--\r\nAvalith Corporation") > text.indexOf("Jane Doe"));
-  assert.ok(text.trimEnd().endsWith(URL_OK));
+  // This is the part a client without HTML shows, and it is DERIVED from the HTML. Since the anchor now carries a
+  // label, htmlToOutboundText writes it as `label <href>` — so the raw URL is still last, now inside angle brackets,
+  // and the opt-out mechanism survives the one path where there is no anchor to click.
+  assert.ok(text.trimEnd().endsWith(`<${URL_OK}>`), text.slice(-160));
+  assert.ok(text.includes(`${OPT_OUT_LINK_LABEL.en} <${URL_OK}>`), "the label and its URL must travel together");
 });
 
 test("List-Unsubscribe still comes from the stored plain body and names the SAME token as the footer anchor", () => {
@@ -168,7 +176,14 @@ test("a hand-edited footer marker still splits, so the signature stays ABOVE the
 // The owner asked for the legal block to be quieter than the message (2026-10-22). These pin the two halves of that:
 // the footer IS smaller and greyer, and the opt-out link is still visibly a link. The floor is the point — CAN-SPAM
 // wants the opt-out "clear and conspicuous", so a future tidy-up must not shrink this to win vertical space.
-const MIN_FOOTER_PX = 12;
+//
+// This number is deliberately NOT imported from composeRelease.ts: a floor that reads itself from the value it guards
+// passes at any value. It caught exactly that on 2026-12-11, when the code moved 12 -> 11 on the owner's request.
+//
+// So it now pins the HARD floor instead of the current size. 11 is the owner's call and his to make (recorded at
+// MIN_FOOTER_PX in composeRelease.ts, asked twice); 10 is where mail clients start clamping on mobile and "clear and
+// conspicuous" stops being arguable. Anything below this is not a styling decision and must not pass as one.
+const MIN_FOOTER_PX = 10;
 
 test("the compliance footer is set smaller and greyer than the message, with inline styles", () => {
   for (const address of ["mdp", "miami"] as const) {

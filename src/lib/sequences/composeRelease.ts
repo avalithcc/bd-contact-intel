@@ -21,7 +21,7 @@ import { escapeHtml } from "@/lib/signature/compose";
 import { sanitizeSignatureHtml } from "@/lib/signature/sanitize";
 import { splitFooter } from "./complianceFooter";
 import { extractUnsubscribeUrl } from "./complianceGate";
-import type { ComplianceConfig } from "./config";
+import { OPT_OUT_LINK_LABEL, type ComplianceConfig } from "./config";
 
 /**
  * The compliance block is set smaller and greyer than the message, so it stops competing with what the BD wrote
@@ -31,8 +31,16 @@ import type { ComplianceConfig } from "./config";
  * MIN_FOOTER_PX is a floor, not a preference. CAN-SPAM requires the opt-out to be "clear and conspicuous", so this text
  * may be quieter than the message but never hidden. Do not take it below the floor to win vertical space; a footer
  * nobody can read is the same legal exposure as no footer.
+ *
+ * Moved from 12 to 11 on 2026-12-11. OWNER DECISION, asked twice: he was told the floor existed, what it is for, and
+ * that lowering it trades legal exposure for vertical space, and he chose it anyway ("tiene que ser pequeña la font de
+ * ahí"). Recorded here rather than argued again, the same way SANCTIONED_COUNTRIES records that Venezuela stays
+ * mailable. 11px still renders legibly at default zoom in Gmail, Outlook and Apple Mail.
+ *
+ * 10 is the hard floor and needs his explicit word for the same reason this one did: below it, mail clients start
+ * clamping on mobile and "clear and conspicuous" stops being arguable. Never set this from a styling request alone.
  */
-const MIN_FOOTER_PX = 12;
+const MIN_FOOTER_PX = 11;
 const FOOTER_STYLE = `font-size:${MIN_FOOTER_PX}px;line-height:1.5;color:#6b7280`;
 /**
  * The unsubscribe anchor keeps a link colour of its own, in EVERY position. Without it the anchor inherits the footer's
@@ -40,11 +48,37 @@ const FOOTER_STYLE = `font-size:${MIN_FOOTER_PX}px;line-height:1.5;color:#6b7280
  */
 const LINK_STYLE = "color:#2563eb;text-decoration:underline";
 
+const escape = (s: string) => escapeHtml(s).replace(/\r\n|\r|\n/g, "<br>");
+const anchor = (href: string, label: string) => `<a href="${escapeHtml(href)}" style="${LINK_STYLE}">${escapeHtml(label)}</a>`;
+
 function lines(text: string, link: string | null): string {
-  const escape = (s: string) => escapeHtml(s).replace(/\r\n|\r|\n/g, "<br>");
   if (!link) return escape(text);
-  const anchor = `<a href="${escapeHtml(link)}" style="${LINK_STYLE}">${escapeHtml(link)}</a>`;
-  return text.split(link).map(escape).join(anchor);
+  return text.split(link).map(escape).join(anchor(link, link));
+}
+
+/**
+ * The FOOTER's own rendering: the link goes on OPT_OUT_LINK_LABEL and the raw URL is NOT printed. The printed URL was
+ * ~85 of the footer's ~220 characters and was what made it read as a mailing (owner request, 2026-12-11). A labelled
+ * anchor is also MORE conspicuous than a bare URL, not less, which is the direction CAN-SPAM cares about.
+ *
+ * Nothing is lost for a client without HTML: the text/plain alternative is derived from this HTML, and
+ * htmlToOutboundText renders a labelled anchor as `label <href>`, so the URL is still there. That derivation is also
+ * why the label has to be the LAST token of the sentence — see OPT_OUT_LINK_LABEL in config.ts.
+ *
+ * Only the exact shape buildFooter produces is rewritten: sentence ending in the label, one space, the URL. Anything
+ * else — a retired sentence with no label, or a footer a BD edited by hand — falls back to printing the URL, because a
+ * footer this function does not recognise must still carry a working mechanism.
+ */
+function footerLines(text: string, link: string | null): string {
+  if (!link) return escape(text);
+  // Trailing whitespace is TRIMMED before the shape is matched. A BD who saves the draft with a stray newline or space
+  // after the URL - an ordinary textarea edit - otherwise fell straight through to the fallback, and that draft alone
+  // went out with the raw URL printed while every other one did not. Found by review before this shipped.
+  const tail = text.trimEnd();
+  const label = Object.values(OPT_OUT_LINK_LABEL).find((l) => tail.endsWith(`${l} ${link}`));
+  if (!label) return lines(text, link);
+  const head = tail.slice(0, tail.length - `${label} ${link}`.length);
+  return escape(head) + anchor(link, label);
 }
 
 /*
@@ -65,6 +99,6 @@ export function composeReleaseBody(
   if (!parts) return { link, content: { bodyHtml: `<div>${lines(body, link)}</div><br><div>${signature}</div>` } };
   return {
     link,
-    content: { bodyHtml: `<div>${lines(parts.message.trimEnd(), link)}</div><br><div>${signature}</div><br><div style="${FOOTER_STYLE}">${lines(parts.footer, link)}</div>` },
+    content: { bodyHtml: `<div>${lines(parts.message.trimEnd(), link)}</div><br><div>${signature}</div><br><div style="${FOOTER_STYLE}">${footerLines(parts.footer, link)}</div>` },
   };
 }

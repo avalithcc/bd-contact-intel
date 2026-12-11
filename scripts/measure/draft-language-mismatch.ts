@@ -12,7 +12,7 @@ import { memberLanguage } from "@/lib/sequences/audienceCard";
 import { resolveComplianceAudience, type AudienceLanguage } from "@/lib/sequences/complianceAudience";
 import { resolveDraftLanguage } from "@/lib/sequences/languageChoice";
 import { splitFooter } from "@/lib/sequences/complianceFooter";
-import { COMPLIANCE_CONFIG, OPT_OUT_TEXT } from "@/lib/sequences/config";
+import { COMPLIANCE_CONFIG, OPT_OUT_TEXTS_BY_LANGUAGE } from "@/lib/sequences/config";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Row = Record<string, unknown>;
@@ -20,10 +20,14 @@ type Lang = AudienceLanguage | "unknown";
 
 const MAX_ROWS = 20_000;
 
-// Opt-out sentence inference: exactly one configured sentence present -> that language; none or both -> unknown.
+// Opt-out sentence inference: exactly one language's sentences present -> that language; none or both -> unknown.
+// EVERY sentence of that language, current and retired (OPT_OUT_TEXTS_BY_LANGUAGE), not just the current one: a draft
+// carries the wording it was GENERATED with, so reading only today's sentence reports every older draft as "unknown".
+// It did: the 2026-12-11 rewording turned 44 stored drafts unknown at a stroke, and the script would have said so with
+// a straight face.
 function bySentence(body: string): Lang {
-  const es = body.includes(OPT_OUT_TEXT.es);
-  const en = body.includes(OPT_OUT_TEXT.en);
+  const es = OPT_OUT_TEXTS_BY_LANGUAGE.es.some((s) => body.includes(s));
+  const en = OPT_OUT_TEXTS_BY_LANGUAGE.en.some((s) => body.includes(s));
   return es && !en ? "es" : en && !es ? "en" : "unknown";
 }
 
