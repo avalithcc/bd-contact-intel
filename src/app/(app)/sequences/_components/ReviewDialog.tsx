@@ -196,9 +196,16 @@ export function ReviewDialog({ open, onClose, member: m, step, fromAddress, sche
 
   return (
     <Dialog open={open} onClose={onClose} title={title} wide closeDisabled={busy}
-      footer={view.readOnly ? <button type="button" className="btn btn-secondary" onClick={onClose}>{l.reviewClose}</button> : mismatch ? (
-        // The help line lives IN the footer so it cannot scroll away from the disabled button it explains.
-        <div className="stack-sm" style={{ width: "100%" }}><p className="help" id={helpId}>{l.languageMismatch.dialogApproveHelp}</p><div className="row wrap" style={{ justifyContent: "flex-end", gap: "var(--space-sm)" }}>{footerRow()}</div></div>
+      footer={view.readOnly ? <button type="button" className="btn btn-secondary" onClick={onClose}>{l.reviewClose}</button> : mismatch || error ? (
+        // The help line lives IN the footer so it cannot scroll away from the disabled button it explains — and the
+        // REFUSAL belongs here for the same reason. It used to render on the last line of the form below, which on a
+        // long draft puts it below the fold while the buttons stay pinned here: the BD pressed "Aprobar y enviar ahora"
+        // and the dialog looked frozen, saying nothing. Reported that way on 2026-12-11 against usted_address_form.
+        <div className="stack-sm" style={{ width: "100%" }}>
+          {mismatch && <p className="help" id={helpId}>{l.languageMismatch.dialogApproveHelp}</p>}
+          {error && <span className="error-text" role="alert">{error}</span>}
+          <div className="row wrap" style={{ justifyContent: "flex-end", gap: "var(--space-sm)" }}>{footerRow()}</div>
+        </div>
       ) : footerRow()}>
       <form id={formId} className="stack" onSubmit={submit} onInput={() => setDirtyKey(mountKey)} key={`${m.memberId}-${step}-${reads}`}>
         {(stale || pending !== null) && (
@@ -261,7 +268,6 @@ export function ReviewDialog({ open, onClose, member: m, step, fromAddress, sche
             </div>
           </div>
         )}
-        {error && <span className="error-text" role="alert">{error}</span>}
       </form>
     </Dialog>
   );

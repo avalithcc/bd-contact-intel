@@ -399,16 +399,26 @@ export function SequenceDetailScreen({ detail, labels: l, sendLabels, now, viewe
       },
     }), setError);
     if (!result) return;
+    if (!result.ok) {
+      // A refusal ALSO goes out as a toast, and before the refresh — the same fix approveWith above got on 2026-10-28,
+      // which this path never received. `error` renders on the last line of this dialog's scrollable form while the
+      // buttons sit in the pinned footer, so on a long draft the message lands below the fold: the BD presses "Aprobar
+      // y enviar ahora", nothing moves, nothing is said, and the dialog looks frozen. Reported exactly that way on
+      // 2026-12-11 against the usted_address_form refusal. The toast is the one place that cannot scroll away.
+      const message = reasonText(result.error);
+      setError(message);
+      fail(message);
+      router.refresh();
+      return;
+    }
     // Always refresh once the server was reached: approving an untouched draft persists nothing client-side but
     // still changes the member's state, and the card must move without a manual reload.
     router.refresh();
-    if (result.ok) {
-      if (intent === "save") showToast(l.toastSaved, "success");
-      else if (when) toastApproval(when, 1, release);
-      else if (scheduledFor) { const w = miamiWhen(scheduledFor, now); showToast(fill(l.toastReminderApproved, { date: w.ddmm, time: w.hhmm }), "success"); }
-      else showToast(l.toastApproved, "success");
-      closeDialogs();
-    } else setError(reasonText(result.error));
+    if (intent === "save") showToast(l.toastSaved, "success");
+    else if (when) toastApproval(when, 1, release);
+    else if (scheduledFor) { const w = miamiWhen(scheduledFor, now); showToast(fill(l.toastReminderApproved, { date: w.ddmm, time: w.hhmm }), "success"); }
+    else showToast(l.toastApproved, "success");
+    closeDialogs();
   }
 
   async function onBulk(a: BulkAction): Promise<boolean | void> {

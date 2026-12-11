@@ -247,3 +247,32 @@ test("the reload timeout does not run while a generation is in flight", () => {
   assert.match(dialogSource, /if \(!pending \|\| generating\) return;/);
   assert.match(dialogSource, /\}, \[pending, generating\]\);/, "generating must be a dependency, or the clock never restarts");
 });
+
+/**
+ * A refusal must land where the button that caused it lives. It used to render on the LAST line of the dialog's
+ * scrollable form, so on a long draft it sat below the fold while the footer stayed pinned: the BD pressed "Aprobar y
+ * enviar ahora", nothing moved and nothing was said, and the dialog read as frozen. Reported that way on 2026-12-11
+ * against the usted_address_form refusal, which is the first refusal the automatic path could produce on a fresh draft.
+ * The language help line already lived in the footer for exactly this reason, with the comment to match.
+ *
+ * Mutation this catches: moving `{error && ...}` back inside the <form>, where it can scroll away.
+ */
+test("a refusal renders in the pinned footer and never inside the scrollable form", () => {
+  const refusal = es.sequences.reviewErrors.usted_address_form;
+  const html = renderToStaticMarkup(createElement(ReviewDialog, {
+    open: true, onClose: () => {}, member: member(), step: 1, fromAddress: "from@example.test", schedule: DEFAULT_SCHEDULE,
+    signals: null, now: NOW, labels: es.sequences, ownView: true, error: refusal, onAction: () => {}, send: { ...SEND, error: refusal },
+  }));
+  assert.ok(html.includes(refusal), "the refusal is not rendered at all");
+  assert.match(html, /role="alert"[^>]*>[^<]*trata al contacto de usted/);
+  // The form is the scrollable region; anything inside it can be pushed out of view by a long body.
+  const form = html.slice(html.indexOf("<form"), html.indexOf("</form>"));
+  assert.ok(!form.includes(refusal), "the refusal is inside the scrollable form, where it can scroll away from the button");
+  // And it must sit beside the button it explains, not in some unrelated corner.
+  assert.ok(html.indexOf(refusal) < html.indexOf(es.sequences.reviewApproveNow), "the refusal must precede the approve button it explains");
+});
+
+test("with no refusal the footer keeps its plain shape, so the fix adds no empty alert", () => {
+  const html = render(member());
+  assert.ok(!html.includes('role="alert"') || !html.includes("error-text"), "an empty error slot is rendered when there is nothing to say");
+});
