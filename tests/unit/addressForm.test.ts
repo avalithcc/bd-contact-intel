@@ -5,7 +5,7 @@
  */
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { ADDRESS_FORM_INSTRUCTION, USTED_MARKERS, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
+import { ADDRESS_FORM_INSTRUCTION, USTED_MARKERS, repairAddressForm, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { checkBodyAddressForm } from "@/lib/sequences/approvalChecks";
 import { en } from "@/lib/i18n/dictionaries/en";
 import { es } from "@/lib/i18n/dictionaries/es";
@@ -120,5 +120,77 @@ describe("checkBodyAddressForm", () => {
     // The es side is internal CRM copy, so it is voseo, and it names the form to use rather than only the one to avoid.
     assert.match(es.sequences.reviewErrors.usted_address_form, /Cambiá/);
     assert.match(es.sequences.reviewErrors.usted_address_form, /tú/);
+  });
+});
+
+/**
+ * The repair, added 2026-12-11 at the owner's request: a check that can name the fix should apply it rather than hand
+ * it back. Same call addSpanishOpeningMarks already makes for the missing "¿" — the substitution cannot change what the
+ * sentence says. The line it exists for is the one the automatic path wrote that morning.
+ */
+describe("repairAddressForm", () => {
+  it("fixes the possessive the live draft shipped with, leaving the rest of the sentence alone", () => {
+    assert.equal(
+      repairAddressForm(SHIPPED_USTED),
+      "En Avalith integramos ingenieros senior a equipos como el tuyo, o armamos un equipo dedicado.",
+    );
+  });
+
+  it("covers all four forms and keeps the capital of a sentence-initial one", () => {
+    // Deliberately not "lo suyo": that is the idiom the repair must NOT touch, pinned in its own test below.
+    assert.equal(repairAddressForm("el suyo, la suya, los suyos, las suyas"), "el tuyo, la tuya, los tuyos, las tuyas");
+    assert.equal(repairAddressForm("Suyo es el equipo. Suyas son las vacantes."), "Tuyo es el equipo. Tuyas son las vacantes.");
+  });
+
+  it("clears the check it exists for, and is idempotent", () => {
+    const once = repairAddressForm(`${SHIPPED_USTED}\n\n${SHIPPED_TU}`);
+    assert.deepEqual(ustedMarkersInBody(once), []);
+    assert.equal(repairAddressForm(once), once, "running it twice must not keep rewriting");
+  });
+
+  // The whole reason the refusal still exists. Dropping the pronoun leaves the verb in the wrong person, and
+  // conjugating it is rewriting, not substituting - so this one still goes to a human with the message naming it.
+  it("does NOT touch `usted`, so that draft is still refused rather than silently rewritten", () => {
+    const body = "¿Tendría usted quince minutos la semana próxima?";
+    assert.equal(repairAddressForm(body), body);
+    assert.deepEqual(ustedMarkersInBody(repairAddressForm(body)), ["usted"]);
+    const r = checkBodyAddressForm(footed(body), "es", COMPLIANCE_CONFIG);
+    assert.equal(r.ok, false);
+  });
+
+  it("leaves words that merely contain the letters alone", () => {
+    for (const text of ["Trabajamos con Suyoshi.", "El ensuyo no existe.", "supuesto, suyuntuy"]) {
+      assert.equal(repairAddressForm(text), text, text);
+    }
+  });
+
+  it("leaves a clean body byte-identical", () => {
+    const clean = "Vi tu búsqueda de backend y creo que te puede servir sumar manos.";
+    assert.equal(repairAddressForm(clean), clean);
+  });
+});
+
+/**
+ * The two defects an adversarial review found in the first version of the repair, before it ran against anything.
+ * Both are here because neither was caught by any other guard: `normalizeSubject` lowercases, so the mojibake passed
+ * the address-form check, and it preserved length, so the one-off script's equal-length guard passed too.
+ */
+describe("repairAddressForm, the cases review caught", () => {
+  it("writes ALL CAPS as all caps, not as TuyO", () => {
+    assert.equal(repairAddressForm("SUYO"), "TUYO");
+    assert.equal(repairAddressForm("SUYAS son las vacantes"), "TUYAS son las vacantes");
+    // The three casings together, so a fix to one cannot silently break another.
+    assert.deepEqual(["suyo", "Suyo", "SUYO"].map(repairAddressForm), ["tuyo", "Tuyo", "TUYO"]);
+  });
+
+  it("leaves the idioms alone, so they stay a refusal instead of a silent guess", () => {
+    // "lo suyo" is their own thing and "de suyo" is by its nature: neither addresses the reader, so rewriting them
+    // changes what the sentence SAYS. The check still refuses both, which sends them to a human.
+    for (const idiom of ["lo suyo es claro", "De suyo evidente", "respetamos lo suyo"]) {
+      assert.equal(repairAddressForm(idiom), idiom, idiom);
+      assert.deepEqual(ustedMarkersInBody(repairAddressForm(idiom)), ["suyo"], `${idiom} must stay refused`);
+    }
+    // And the address form is still repaired in the same sentence as an idiom.
+    assert.equal(repairAddressForm("Lo suyo es el producto; el equipo suyo crece."), "Lo suyo es el producto; el equipo tuyo crece.");
   });
 });

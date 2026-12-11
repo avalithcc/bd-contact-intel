@@ -22,7 +22,7 @@ import {
 import { extractOutreachSignals, type OutreachSignal } from "@/lib/outreach/messageSignals";
 import { parseEmailModelOutput, parseSubjectModelOutput, capBody, MAX_BODY_CHARS, type ParsedEmailMessage } from "@/lib/outreach/emailOutputParsing";
 import { bannedTermsInBody, describeViolations, validateSubject } from "@/lib/outreach/subjectRules";
-import { ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
+import { repairAddressForm, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { repeatsAny } from "@/lib/outreach/subjectDifference";
 import { addSpanishOpeningMarks } from "@/lib/outreach/spanishMarks";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
@@ -128,7 +128,11 @@ async function retryUntilRulesPass(
     const bodyTerms = bannedTermsInBody(current.body);
     // Spanish only, and on the model's prose as returned: the compliance footer is appended later, so there is nothing
     // to strip here (the approval-time check does strip it, because by then the footer is part of the stored body).
-    const usted = ctx.input.language === "es" ? ustedMarkersInBody(current.body) : [];
+    //
+    // Measured on the REPAIRED text, so a retry is only ever spent on what the repair cannot fix. A draft whose single
+    // slip is "el suyo" would otherwise burn a model call to be told something withSpanishMarks fixes for free on the
+    // way out; what survives repairAddressForm is `usted`, and that is worth a retry because no substitution fixes it.
+    const usted = ctx.input.language === "es" ? ustedMarkersInBody(repairAddressForm(current.body)) : [];
     if (violations.length === 0 && bodyTerms.length === 0 && usted.length === 0) return withSpanishMarks(current, ctx.input.language);
 
     const feedback = [
@@ -169,7 +173,7 @@ async function retryUntilRulesPass(
   // This is NOT the log-and-return that let 81.5% of live subjects break their rule unnoticed, because nothing here
   // ships: approval REFUSES the same body (approvalChecks.checkBodyAddressForm, reason usted_address_form), so the
   // draft cannot be sent until someone fixes the line. The log is for noticing a model that keeps doing it.
-  const remainingUsted = ctx.input.language === "es" ? ustedMarkersInBody(current.body) : [];
+  const remainingUsted = ctx.input.language === "es" ? ustedMarkersInBody(repairAddressForm(current.body)) : [];
   if (remainingUsted.length > 0) {
     console.error(`[outreach] body still addresses the reader as usted after ${SUBJECT_RETRY_ATTEMPTS} retries, kept for approval to refuse: ${JSON.stringify(remainingUsted)}`);
   }
@@ -183,9 +187,18 @@ async function retryUntilRulesPass(
  * Repaired rather than retried: it is orthography, so the fix cannot change meaning, and a retry would spend a model
  * call on a punctuation mark. Repaired rather than asked for in the prompt, because a prompt instruction is a
  * request - 78.6% of live subjects once broke a rule that was written there.
+ *
+ * The usted POSSESSIVES are repaired here for the same reason, added 2026-12-11 at the owner's request after a refusal
+ * told him to change "el suyo" to "el tuyo" by hand: a check that can name the fix should apply it. Only the
+ * possessives - `usted` itself still reaches a human, because removing it leaves the verb in the wrong person. See
+ * repairAddressForm in addressFormRule.ts. Applied to the BODY only: a subject has no second person to address.
  */
 function withSpanishMarks(m: ParsedEmailMessage, language: MessageLanguage): ParsedEmailMessage {
-  return { ...m, subject: addSpanishOpeningMarks(m.subject, language), body: addSpanishOpeningMarks(m.body, language) };
+  const repaired = language === "es" ? repairAddressForm(m.body) : m.body;
+  // Logged, or the repair is invisible: it is specifically what stops the `usted` line below from ever firing for a
+  // possessive, so without this a model that keeps writing "el suyo" would leave no trace anywhere.
+  if (repaired !== m.body) console.error(`[outreach] repaired an usted possessive in a Spanish draft: ${JSON.stringify(ustedMarkersInBody(m.body))}`);
+  return { ...m, subject: addSpanishOpeningMarks(m.subject, language), body: addSpanishOpeningMarks(repaired, language) };
 }
 
 /**

@@ -61,3 +61,37 @@ export function ustedMarkersInBody(text: string): string[] {
   const normalized = normalizeSubject(text);
   return USTED_MARKERS.filter((marker) => containsWord(normalized, marker));
 }
+
+/**
+ * suyo | suya | suyos | suyas, as whole words. ASCII throughout, so JS word boundaries are safe here.
+ *
+ * The lookbehind skips the two Spanish IDIOMS where the word is not an address form at all: "lo suyo" (their own
+ * thing) and "de suyo" (by its nature). Repairing those changes what the sentence says instead of who it addresses,
+ * and the base check still REFUSES them, so they reach a human rather than being guessed at.
+ */
+const USTED_POSSESSIVE = /(?<!\b(?:lo|de)\s)\bsuy([oa]s?)\b/gi;
+
+/**
+ * Swaps the usted POSSESSIVES for their tú forms, and nothing else. Applied to every Spanish draft on both exits of the
+ * generation retry (withSpanishMarks in generateMessage.ts), so the model's own slip never reaches a person.
+ *
+ * REPAIRED RATHER THAN REFUSED, which is the same call addSpanishOpeningMarks already makes for the missing "¿": the
+ * substitution cannot change what the sentence says. "equipos como el suyo" and "equipos como el tuyo" are the same
+ * claim about the same team. The owner asked for exactly this on 2026-12-11 - "si ya me decís lo que tengo que
+ * cambiar... hacelo directo" - and he is right: a refusal that names the fix should have applied it.
+ *
+ * `usted` ITSELF IS DELIBERATELY NOT REPAIRED, and that is why the refusal still exists. Dropping the pronoun leaves
+ * the verb behind in the wrong person - "¿Tendría usted quince minutos?" becomes "¿Tendría quince minutos?", which
+ * reads as the first person - and conjugating it is not a substitution, it is rewriting. A draft carrying `usted`
+ * keeps going to a human, who sees the message naming it.
+ *
+ * Case is preserved so a sentence-initial "Suyo" does not come back lowercase. ALL CAPS is its own branch: the first
+ * version wrote "SUYO" as "TuyO", because it copied only the first letter's case and left the captured tail as it was.
+ * The check did not catch it either - `normalizeSubject` lowercases, so the mojibake passed every guard, including the
+ * equal-length one. Found by review before it shipped.
+ */
+export function repairAddressForm(text: string): string {
+  return text.replace(USTED_POSSESSIVE, (match: string, tail: string) =>
+    match === match.toUpperCase() ? `TUY${tail.toUpperCase()}` : `${match[0] === "S" ? "T" : "t"}uy${tail}`,
+  );
+}
