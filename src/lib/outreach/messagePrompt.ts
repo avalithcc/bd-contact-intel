@@ -3,6 +3,7 @@ import type { OpenPosting } from "@/lib/hiring/queries";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { OutreachChannel } from "@/lib/outreach/channel";
 import { SUBJECT_HEADER_PREFIX, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_NO_HEADER_TARGET_MIN_CHARS, SUBJECT_TOPIC_TARGET_MIN_CHARS, bannedVocabularyPromptLine, subjectHeaderCeiling, subjectTopicBudget } from "@/lib/outreach/subjectRules";
+import { ADDRESS_FORM_INSTRUCTION } from "@/lib/outreach/addressFormRule";
 
 // Cap on how many open-role titles get fed into the prompt — a company with
 // hundreds of postings would otherwise blow past a reasonable prompt size
@@ -325,7 +326,11 @@ function summarizeHiring(company: OutreachMessageCompany | null, contactCompanyN
 // Argentina and the whole region.
 function languageInstruction(channel: OutreachChannel, language: MessageLanguage): string {
   if (language === "es") {
-    return 'Write in neutral, professional Spanish: standard verb forms, no casual regionalisms or slang, no colloquial contractions. Warm and direct, a peer writing to a peer — never a cold sales pitch. Open every question with "¿" and every exclamation with "¡", as written Spanish requires.'
+    // ADDRESS_FORM_INSTRUCTION is appended on BOTH channels, because an inconsistent register is just as visible in a
+    // DM. Only the email body is CHECKED afterwards (generateMessage.ts, approvalChecks.ts): that is the text that goes
+    // through approval and gets sent, and it is where the 2026-12-11 mix was found.
+    return 'Write in neutral, professional Spanish: standard verb forms, no casual regionalisms or slang, no colloquial contractions. Warm and direct, a peer writing to a peer — never a cold sales pitch. Open every question with "¿" and every exclamation with "¡", as written Spanish requires. '
+      + ADDRESS_FORM_INSTRUCTION
       + (channel === "linkedin" ? " Write like a real LinkedIn chat message: short and natural, but still professional." : "");
   }
   if (language === "pt") {
@@ -373,10 +378,18 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   // The opening "¿" belongs here too. addSpanishOpeningMarks repairs a missing one after generation, but an exemplar
   // that omits it is teaching the model to omit it, so the repair was covering for the lesson - shape is copied from
   // the example even over a contradicting rule (see closingAskRule).
+  //
+  // The ADDRESS FORM is tú throughout, and this sentence is here because the email exemplar used to break it: inside one
+  // paragraph it said "no voy a proponerte eso" (tú) and then "integrados al suyo ... mientras sus ingenieros Staff"
+  // (usted). On 2026-12-11 the automatic path wrote that same mix into a draft for a Chilean CEO - "equipos como el
+  // suyo" beside "¿Tendrías 15 minutos?" - and it was found waiting in the approval queue. The model had not slipped;
+  // it had copied the example, which is the lesson the paragraph above already states. The fix is BOTH ends: the rule
+  // is stated (ADDRESS_FORM_INSTRUCTION) and checked (addressFormRule.ts), and the exemplar now passes it.
+  // "cada una con sus propias APIs" is deliberately untouched: that "sus" belongs to the integrations, not the reader.
   if (language === "es") {
     return isEmail
       ? `Reference style (do not copy verbatim, tone example only, in Spanish, for a FIRST email with no prior history):
-{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\nLeí con atención las búsquedas abiertas de Affirm, en particular la de Fraud. Todas son Staff o Lead, y varias aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al suyo, podría trabajar mientras sus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
+{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\nLeí con atención las búsquedas abiertas de Affirm, en particular la de Fraud. Todas son Staff o Lead, y varias aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al tuyo, podría trabajar mientras tus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
       : `Reference style (do not copy verbatim, this is a tone example only, in Spanish, for a FIRST outreach with no prior history):
 "Hola Gonzalo, un gusto saludarte. Soy ${signOff}. Leí las búsquedas abiertas de Affirm, en particular la de Fraud: todas son Staff o Lead y varias aclaran que el rol es práctico, no de gestión. Es una búsqueda de dueños técnicos, no se terceriza, así que no te voy a proponer eso. Lo que las descripciones sí mencionan son integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades: un frente definido en el que un equipo dedicado nuestro podría trabajar. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
   }

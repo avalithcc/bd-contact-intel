@@ -145,7 +145,8 @@ export function normalizeSubject(subject: string): string {
     .toLowerCase();
 }
 
-function containsWord(haystack: string, word: string): boolean {
+/** Exported for addressFormRule.ts, which matches its own marker list the same way rather than restating this regex. */
+export function containsWord(haystack: string, word: string): boolean {
   // Unicode-aware boundaries: JS \b treats only ASCII as word characters, so it misplaces boundaries around accented
   // letters. The haystack is already accent-stripped, but the guard is kept so a future non-normalized caller is safe.
   return new RegExp(`(^|[^\\p{L}\\p{N}_])${word}($|[^\\p{L}\\p{N}_])`, "u").test(haystack);

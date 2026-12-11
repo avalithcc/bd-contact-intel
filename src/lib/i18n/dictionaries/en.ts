@@ -4271,6 +4271,7 @@ export const en = {
       missing_footer: "The draft is missing the unsubscribe footer for this contact's region. Regenerate the draft to restore it before approving.",
       reply_prefix_subject: "A first email cannot start with \"Re:\" or \"Fwd:\" because it pretends to continue a conversation that never happened. Rewrite the subject.",
       banned_vocabulary: "The email body uses vocabulary we do not allow: {term}. Remove or rewrite it before approving.",
+      usted_address_form: "The body addresses the contact as \"usted\" (\"usted\", \"suyo\" or \"suya\") while our Spanish emails use \"tú\". Change that part before approving.",
       invalid_time: "That date or time is not valid.",
       past: "That time has already passed.",
       too_soon: "Pick a time at least 5 minutes ahead.",

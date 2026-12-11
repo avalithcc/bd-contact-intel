@@ -4294,6 +4294,7 @@ export const es: typeof en = {
       missing_footer: "Al borrador le falta el pie de baja que corresponde a la región de este contacto. Regeneralo para recuperarlo antes de aprobar.",
       reply_prefix_subject: "Un primer correo no puede empezar con «Re:» ni «Fwd:», porque simula una conversación que no existió. Reescribí el asunto.",
       banned_vocabulary: "El cuerpo del correo usa vocabulario que no permitimos: {term}. Quitalo o reescribilo antes de aprobar.",
+      usted_address_form: "El cuerpo trata al contacto de usted («usted», «suyo» o «suya») y nuestros correos en español lo tratan de tú. Cambiá esa parte antes de aprobar.",
       invalid_time: "Esa fecha u hora no es válida.",
       past: "Esa hora ya pasó.",
       too_soon: "Elegí una hora al menos 5 minutos hacia adelante.",

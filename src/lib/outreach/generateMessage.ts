@@ -22,6 +22,7 @@ import {
 import { extractOutreachSignals, type OutreachSignal } from "@/lib/outreach/messageSignals";
 import { parseEmailModelOutput, parseSubjectModelOutput, capBody, MAX_BODY_CHARS, type ParsedEmailMessage } from "@/lib/outreach/emailOutputParsing";
 import { bannedTermsInBody, describeViolations, validateSubject } from "@/lib/outreach/subjectRules";
+import { ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { repeatsAny } from "@/lib/outreach/subjectDifference";
 import { addSpanishOpeningMarks } from "@/lib/outreach/spanishMarks";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
@@ -125,11 +126,15 @@ async function retryUntilRulesPass(
   for (let attempt = 1; attempt <= SUBJECT_RETRY_ATTEMPTS; attempt++) {
     const violations = validateSubject(current.subject, subjectOpts);
     const bodyTerms = bannedTermsInBody(current.body);
-    if (violations.length === 0 && bodyTerms.length === 0) return withSpanishMarks(current, ctx.input.language);
+    // Spanish only, and on the model's prose as returned: the compliance footer is appended later, so there is nothing
+    // to strip here (the approval-time check does strip it, because by then the footer is part of the stored body).
+    const usted = ctx.input.language === "es" ? ustedMarkersInBody(current.body) : [];
+    if (violations.length === 0 && bodyTerms.length === 0 && usted.length === 0) return withSpanishMarks(current, ctx.input.language);
 
     const feedback = [
       violations.length ? `the subject "${current.subject}" was REJECTED because ${describeViolations(violations)}. Write a different subject that obeys every subject rule` : null,
       bodyTerms.length ? `the body was REJECTED because it used the banned vendor ${bodyTerms.length > 1 ? "terms" : "term"} ${bodyTerms.map((t) => `"${t}"`).join(", ")}. Rewrite the body without them, describing what Avalith does in plain words instead` : null,
+      usted.length ? `the body was REJECTED because it addressed the reader as usted (${usted.map((t) => `"${t}"`).join(", ")}). Rewrite it addressing the reader as tú throughout, keeping everything it says` : null,
     ].filter(Boolean).join(". Also, ");
     const { text, finishReason } = await ctx.generate({
       model: OUTREACH_MODEL,
@@ -154,6 +159,19 @@ async function retryUntilRulesPass(
   if (remainingBody.length > 0) {
     console.error(`[outreach] body still carries banned vocabulary after ${SUBJECT_RETRY_ATTEMPTS} retries, draft discarded: ${JSON.stringify(remainingBody)}`);
     return null;
+  }
+  // A persistent usted is LOGGED AND KEPT, where persistent banned vocabulary is discarded, and the difference is
+  // deliberate. On the automatic path, discarding the draft makes the consumer record a refusal - and `recordOutcome`
+  // stamps consumed_at before it branches on drafted-vs-refused, so the company's hiring signal is permanently spent
+  // and the producer will not mint another for 30 days. Paying that for a pronoun is not a trade worth making: banned
+  // vendor vocabulary is a promise to the market, an address form is a line a BD rewrites in five seconds.
+  //
+  // This is NOT the log-and-return that let 81.5% of live subjects break their rule unnoticed, because nothing here
+  // ships: approval REFUSES the same body (approvalChecks.checkBodyAddressForm, reason usted_address_form), so the
+  // draft cannot be sent until someone fixes the line. The log is for noticing a model that keeps doing it.
+  const remainingUsted = ctx.input.language === "es" ? ustedMarkersInBody(current.body) : [];
+  if (remainingUsted.length > 0) {
+    console.error(`[outreach] body still addresses the reader as usted after ${SUBJECT_RETRY_ATTEMPTS} retries, kept for approval to refuse: ${JSON.stringify(remainingUsted)}`);
   }
   return withSpanishMarks(current, ctx.input.language);
 }

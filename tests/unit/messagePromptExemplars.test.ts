@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
 import { subjectRuleOptions } from "@/lib/outreach/generateMessage";
 import { SUBJECT_HEADER_PREFIX, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
+import { ADDRESS_FORM_INSTRUCTION, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { CASES } from "./fixtures/messagePromptCases";
 
 const BASE = CASES["email-es-cold"];
@@ -67,6 +68,28 @@ for (const language of ["es", "en"] as const) {
 test("every Spanish exemplar variant keeps the conditional with its opening question mark", () => {
   for (const [channel, signatureFollows] of [["email", true], ["email", false], ["linkedin", false]] as const) {
     assert.match(exemplar("es", channel, signatureFollows).text, /¿Tendrías 15 minutos/);
+  }
+});
+
+// An exemplar outranks a rule, so this runs the REAL checker over the exemplar rather than matching a string in it.
+// Mutation: restoring the usted that was there until 2026-12-11. The email exemplar said "no voy a proponerte eso" (tú)
+// and then "integrados al suyo ... mientras sus ingenieros Staff" (usted) inside one paragraph, and the automatic path
+// copied that mix into a live draft for a Chilean CEO the morning it was found. "cada una con sus propias APIs" must
+// keep passing: that "sus" belongs to the integrations, which is why the marker list excludes it (addressFormRule.ts).
+test("every Spanish exemplar addresses the reader as tú only, so the example cannot teach the mix", () => {
+  for (const [channel, signatureFollows] of [["email", true], ["email", false], ["linkedin", false]] as const) {
+    const { text } = exemplar("es", channel, signatureFollows);
+    assert.deepEqual(ustedMarkersInBody(text), [], `the es ${channel} exemplar addresses the reader as usted`);
+    assert.match(text, /proponerte|te voy a proponer/, "the tú side of the exemplar is what makes a stray usted a MIX");
+  }
+});
+
+// The rule has to travel with the exemplar: an example that is clean teaches nothing if the instruction is silent, and
+// the instruction is what the retry quotes back. Mutation: dropping ADDRESS_FORM_INSTRUCTION from languageInstruction.
+test("the Spanish rules state the address form on both channels, and the English ones never mention it", () => {
+  for (const channel of ["email", "linkedin"] as const) {
+    assert.ok(render({ language: "es", channel }).system.includes(ADDRESS_FORM_INSTRUCTION), `the es ${channel} prompt lost the address-form rule`);
+    assert.ok(!render({ language: "en", channel }).system.includes(ADDRESS_FORM_INSTRUCTION), `the en ${channel} prompt carries a Spanish-only rule`);
   }
 });
 

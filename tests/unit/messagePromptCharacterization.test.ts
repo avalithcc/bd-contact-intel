@@ -1,8 +1,21 @@
 /**
  * Characterization test: pins, byte for byte, what buildOutreachMessagePrompt renders for the Spanish inputs the
  * live callers send (no `purpose`). The prompt is shared by five callers that generate the app's outreach
- * messages in production, and a regression there has no other test watching it. Goldens in
- * tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-12-03 for an intentional, owner-approved change to the SYSTEM
+ * messages in production, and a regression there has no other test watching it.
+ *
+ * Goldens in tests/unit/fixtures/messagePromptGolden/ were re-captured on 2026-12-11 for an intentional,
+ * owner-approved change to the SYSTEM prompt only: the Spanish ADDRESS FORM. Rule 2 now states it
+ * (ADDRESS_FORM_INSTRUCTION, src/lib/outreach/addressFormRule.ts) and the Spanish EMAIL exemplar stops breaking it —
+ * it said "no voy a proponerte eso" (tú) and then "integrados al suyo ... mientras sus ingenieros Staff" (usted)
+ * inside one paragraph, so the one thing the prompt actually demonstrated was the mix. The automatic path copied it
+ * into a live draft for a Chilean CEO that morning, found unapproved in the queue. Exactly two lines moved per email
+ * golden (rule 2 and the exemplar) and one per LinkedIn golden (rule 2 only — that exemplar was already consistently
+ * tú); `system` is the only field that changed in any of the five, every `prompt` is byte-identical, and no English
+ * golden moved at all, which is the scope of a Spanish-only rule. The rule is also ENFORCED, not merely stated, at
+ * generation and again at approval, and the exemplar is now run through the same checker by
+ * tests/unit/messagePromptExemplars.test.ts rather than read.
+ *
+ * Previously re-captured on 2026-12-03 for an intentional, owner-approved change to the SYSTEM
  * prompt only: rule 4's "One hook, never a list: do not enumerate every role or every area" CONTRADICTED the
  * cross-ad-pattern sentence two clauses earlier in the SAME rule, which asks for "what they share, what they all
  * stress" and calls it stronger than one ad's detail. A pattern across several ads cannot be shown without naming the
