@@ -107,9 +107,16 @@ export function wrongRegisterMarkersInBody(text: string, register: SpanishRegist
  * The `usted` half lives in ADDRESS_FORM_INSTRUCTION and is appended beside this one in both registers: `tu` and `tuyo`
  * are correct in voseo too, so that sentence did not need a second version.
  *
- * The voseo wording asks for the REGISTER and warns off the slang, because the register is the thing the owner reversed
- * and the slang is the thing he objected to in the first place. Naming the ban's own words here would be an instruction
- * to a model that cannot read history; naming the forms is what it can act on.
+ * The voseo wording asks for the CONJUGATION and warns off the slang, because the conjugation is what the owner
+ * reversed and the slang is what he objected to in the first place ("es muy muy informal eso").
+ *
+ * IT NAMES THE VERB FORMS AND NOT THE SLANG, on purpose and in that asymmetry. The verb forms must be named: they are
+ * what the model has to produce, and they are checked here, so stating them is stating the contract. The slang must
+ * NOT be: this folder's documented failure mode is the model copying what the prompt shows over what it says, so a
+ * prohibition that spells out "che", "boludo", "laburo" puts those words in the context window of a model being asked
+ * to sound Argentine. The neutral instruction has always said "no casual regionalisms or slang" without examples, and
+ * REJECTED in tests/unit/messagePromptRegister.test.ts refuses even the literal word "voseo" in a prompt for the same
+ * reason. The first draft of this sentence did name them, and that test caught it.
  *
  * NEUTRAL RETURNS THE EMPTY STRING, and that is the whole reason this is a function rather than two constants. The
  * neutral prompt is left BYTE-IDENTICAL: it already says "no casual regionalisms or slang", its exemplar is neutral
@@ -120,6 +127,6 @@ export function wrongRegisterMarkersInBody(text: string, register: SpanishRegist
  */
 export function registerInstruction(register: SpanishRegister): string {
   return register === "voseo"
-    ? ' Address the reader with Argentine "vos", consistently: "tenés", "podés", "querés", "andás", and the matching imperatives ("mirá", "contame"). Never mix in the "tú" forms ("tienes", "puedes", "quieres"). Register ONLY: this is still a professional message to someone you have never met, so no Rioplatense slang - no "che", no "boludo", no "laburo", no diminutives.'
+    ? ' Address the reader with Argentine "vos", consistently: "tenés", "podés", "querés", "andás", and the matching imperatives ("mirá", "contame"). Never mix in the "tú" forms ("tienes", "puedes", "quieres"). The CONJUGATION only: this is still a professional message to someone you have never met, so no Rioplatense slang, no colloquialisms and no diminutives.'
     : "";
 }

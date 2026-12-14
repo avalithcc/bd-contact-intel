@@ -105,7 +105,7 @@ test("the instruction names forms the check actually refuses", () => {
   const text = registerInstruction("voseo");
   for (const quoted of text.match(/"([a-záéíóúñ]+)"/g) ?? []) {
     const word = quoted.replaceAll('"', "");
-    if (word === "vos" || word === "tú" || word === "che" || word === "boludo" || word === "laburo") continue;
+    if (word === "vos" || word === "tú") continue;
     assert.ok(
       (VOSEO_MARKERS as readonly string[]).includes(word) || (TUTEO_MARKERS as readonly string[]).includes(word),
       `the instruction quotes "${word}" but no marker list carries it, so nothing enforces it`,
