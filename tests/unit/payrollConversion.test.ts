@@ -206,3 +206,29 @@ test("with the flag on, an ad-derived contract length in the hook is NOT refused
   assert.equal(r.ok, true);
   assert.equal(calls.length, 1);
 });
+
+// ---- the LinkedIn path --------------------------------------------------------------------------------------------
+
+const dm = { ...CASES["linkedin-es-cold"], mayOfferPayrollConversion: true } as Parameters<typeof runGenerateOutreachMessage>[0];
+
+test("a LinkedIn DM that states a period for the payroll move is refused with the flag on, never returned ok", async () => {
+  const calls: Call[] = [];
+  const r = await runGenerateOutreachMessage(dm, 0, fake(["Hola Ana, a los 6 meses pasan a tu nómina. ¿Hablamos?"], calls));
+  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated" });
+  assert.equal(calls.length, 1, "the DM path has no retry loop: refusal is immediate and costs no second paid call");
+});
+
+test("a LinkedIn DM that keeps the period open is returned with the flag on", async () => {
+  const r = await runGenerateOutreachMessage(dm, 0, fake(["Hola Ana, después de unos meses pasan a tu nómina, sin cargo. ¿Hablamos?"]));
+  assert.equal(r.ok, true);
+});
+
+test("a LinkedIn DM citing an ad-derived duration away from the offer is returned with the flag on", async () => {
+  const r = await runGenerateOutreachMessage(dm, 0, fake(["Hola Ana, vi que el contrato es de 12 meses. Después de unos meses pasan a tu nómina."]));
+  assert.equal(r.ok, true);
+});
+
+test("with the flag off, a LinkedIn DM stating a period is not checked", async () => {
+  const r = await runGenerateOutreachMessage({ ...dm, mayOfferPayrollConversion: false } as typeof dm, 0, fake(["Hola Ana, a los 6 meses pasan a tu nómina."]));
+  assert.equal(r.ok, true);
+});

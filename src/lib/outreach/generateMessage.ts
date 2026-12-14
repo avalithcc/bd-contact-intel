@@ -390,6 +390,17 @@ export async function runGenerateOutreachMessage(
     // injection-influenced response could otherwise push an unbounded DM
     // into the dialog just like an unbounded email body would.
     const message = capBody(cleaned, MAX_BODY_CHARS);
+    // The prompt offers the payroll move on LinkedIn too, so the same period check must run on the DM. It REFUSES at once
+    // instead of retrying like the email flow: the DM path has no retry loop, and a second loop would need its own copy
+    // of the cleaning above (mark stripping, trim, cap), which would drift from this one. A DM is a click-driven,
+    // single-message action ("Try again" is the answer the refusal copy gives), so the cost of refusing is one more
+    // click; the cost of the alternative was a second pipeline to keep in step. A DM that states a period is never ok:true.
+    // Not yet covered: approval does not re-check this and the draft does not record the offer was on (see the Sequences slice).
+    const dmTimeframes = input.mayOfferPayrollConversion === true ? timeframeClaimsInBody(message) : [];
+    if (dmTimeframes.length > 0) {
+      console.error(`[outreach] LinkedIn message states a timeframe for the payroll offer, discarded: ${JSON.stringify(dmTimeframes)}`);
+      return { ok: false, errorKey: "timeframeStated" };
+    }
     return { ok: true, channel: "linkedin", message, historyCount, signals };
   } catch (error) {
     // Missing/invalid AI Gateway credentials (no AI_GATEWAY_API_KEY locally,
