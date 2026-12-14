@@ -42,6 +42,14 @@
  * company name (subjectTopicBudget / subjectHeaderCeiling), so the length sentence now states the topic budget and says the whole subject "lands at 50 characters or fewer on its own" for Affirm (it was "never over 72"; the ceiling is a consequence of the topic limit, not a second rule); the
  * unreachable "company name is not on file" sentence left the header rule; the shape examples fit the 20-character floor.
  * Only the three email goldens moved, three lines each (the length line moved again afterwards, still within those three lines); the LinkedIn goldens and every `prompt` are byte-identical.
+ * Re-captured 2026-12-14 for RULE 5 only, and this one is a defect, not a preference: the rule ordered "Staff Augmentation
+ * or a Dedicated Team, senior-only" while rule 12, generated from SUBJECT_BANNED_PHRASES, rejects "staff augmentation".
+ * The prompt was asking for the term its own checker refuses, so every generation could spend a retry on it. It now says
+ * "in plain words, senior-only: a dedicated team on a defined workstream, or senior engineers embedded in their team",
+ * the same wording rule 4 and the facts block already used. ALL FIVE goldens moved, one line each, LinkedIn included,
+ * because rule 5 is in every system prompt; every `prompt` is byte-identical. Re-captured with
+ * scripts/capture-message-prompt-goldens.ts. tests/unit/messagePromptExemplars.test.ts now asserts the rendered system
+ * prompt carries no banned term outside the one sentence that enumerates them, so this cannot come back silently.
  * Re-captured once more for the exemplar subject only: the Spanish exemplar topic "Perfiles Staff en Card" (22 characters) became
  * "Roles Staff en Card" (19), so it fits the 20-character floor the rule beside it can state. One line moved in each email golden.
  * Previously re-captured on 2026-12-02 for an intentional, owner-approved change to the SYSTEM

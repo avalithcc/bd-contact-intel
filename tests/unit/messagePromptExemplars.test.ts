@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
 import { subjectRuleOptions } from "@/lib/outreach/generateMessage";
-import { SUBJECT_HEADER_PREFIX, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
+import { SUBJECT_HEADER_PREFIX, bannedTermsInBody, bannedVocabularyPromptLine, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
 import { ADDRESS_FORM_INSTRUCTION, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { CASES } from "./fixtures/messagePromptCases";
 
@@ -241,4 +241,28 @@ for (const language of ["es", "en"] as const) {
       assert.ok(topic.length <= subjectTopicBudget(companyName), `exemplar topic "${topic}" is ${topic.length} characters; this contact's budget is ${subjectTopicBudget(companyName)}`);
     });
   }
+}
+
+/**
+ * A prompt must not order what its own checker refuses. Rule 5 used to say "Staff Augmentation or a Dedicated Team" while
+ * rule 12 rejected "staff augmentation", so every generation spent a retry on a term the prompt itself asked for. This is
+ * the fifth instance of that pattern in this codebase (the Spanish register exemplar, the "oportunidad" call to action
+ * and the subject rules were earlier ones). Mutation caught: putting any banned term back into any rule or exemplar; the
+ * one sentence that enumerates them is the only place they may appear.
+ */
+for (const name of Object.keys(CASES)) {
+  test(`a prompt must not order what its own checker refuses: "${name}" system prompt carries no banned vendor term outside the enumerating sentence`, () => {
+    const { system } = buildOutreachMessagePrompt(CASES[name]);
+    const remaining = system.split(bannedVocabularyPromptLine()).join(" ");
+    // Asserted per channel rather than waved through with an "or": an email prompt carries the subject rule and so must
+    // contain the enumerating sentence, a LinkedIn prompt has no subject at all and so must not. A bare `||` let the
+    // LinkedIn cases pass even if the sentence had vanished from them, which is the vacuous pass this shape avoids.
+    const isEmail = !name.startsWith("linkedin");
+    assert.equal(
+      remaining.length < system.length,
+      isEmail,
+      isEmail ? "an email prompt must carry the enumerating sentence" : "a LinkedIn prompt has no subject rule, so there is nothing to strip",
+    );
+    assert.deepEqual(bannedTermsInBody(remaining), []);
+  });
 }
