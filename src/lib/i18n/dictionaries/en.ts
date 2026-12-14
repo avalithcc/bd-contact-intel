@@ -4102,6 +4102,7 @@ export const en = {
       offerBadge: "you enabled it",
       offerStored: "saved for {name}. The step 2 reminder, which the system writes without going through you, inherits this same decision.",
       offerExistingDraft: "Changing this does not modify a draft that already exists: the next one generated carries it.",
+      offerExistingDraftRegen: "When you regenerate, the new draft comes out with this decision.",
       offerOneAtATimeMany: "This sequence has {count}. Enabling is one at a time: there is no way to turn it on for everyone at once, on purpose.",
       offerOneAtATimeOne: "This sequence has {count}. Enabling is one member at a time, on purpose.",
       offerMembersMany: "{n} members",

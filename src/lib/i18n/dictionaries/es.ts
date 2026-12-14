@@ -4112,6 +4112,7 @@ export const es: typeof en = {
       offerBadge: "lo habilitaste vos",
       offerStored: "queda guardado para {name}. El recordatorio del paso 2, que lo escribe el sistema sin pasar por vos, hereda esta misma decisión.",
       offerExistingDraft: "Cambiar esto no modifica un borrador que ya existe: lo lleva el próximo que se genere.",
+      offerExistingDraftRegen: "Al regenerar, el borrador nuevo ya sale con esta decisión.",
       offerOneAtATimeMany: "Esta secuencia tiene {count}. La habilitación es de a uno: no hay forma de prenderla para todos de una, a propósito.",
       offerOneAtATimeOne: "Esta secuencia tiene {count}. La habilitación es de a un miembro, a propósito.",
       offerMembersMany: "{n} miembros",

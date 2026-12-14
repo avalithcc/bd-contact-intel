@@ -80,7 +80,7 @@ export function LanguageChoiceDialog({ member: m, name, mode, labels: l, memberC
           <div className="stack-sm">
             {offerBox}
             <div className="meta">↳ {fill(lc.offerStored, { name: first })}</div>
-            {m.draft && <div className="meta">{lc.offerExistingDraft}</div>}
+            {m.draft && <div className="meta">{mode === "regenerate" ? lc.offerExistingDraftRegen : lc.offerExistingDraft}</div>}
           </div>
         </fieldset>
         <div className="alert alert-warn"><WarningIcon className="icon" /><div>{fillStrong(memberCount === 1 ? lc.offerOneAtATimeOne : lc.offerOneAtATimeMany, { count: memberCount === 1 ? lc.offerMembersOne : fill(lc.offerMembersMany, { n: String(memberCount) }) }, ["count"])}</div></div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { InfoIcon } from "@/components/icons";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
 import { PAYROLL_OFFER_FIELD, PAYROLL_OFFER_ON } from "@/lib/outreach/personMessageForm";
 
@@ -46,6 +47,7 @@ export function PayrollConversionOffer({
       </div>
       {variant === "full" && checked && (
         <div className="alert alert-info" role="status">
+          <InfoIcon className="icon" />
           <div>
             {labels.payrollOfferNoticeLead}
             <strong>{labels.payrollOfferNoticeEmphasis}</strong>
