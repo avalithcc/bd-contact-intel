@@ -28,11 +28,15 @@ test("the flag on renders the fact line inside the company facts and the offer i
   assert.ok(rule4.indexOf("CONCESSION") < rule4.indexOf(PAYROLL_CONVERSION_INSTRUCTION));
 });
 
-test("the flag on forbids naming any period, and says a number is wrong even when it sounds helpful", () => {
-  const { system } = buildOutreachMessagePrompt({ ...CASES["email-es-cold"], mayOfferPayrollConversion: true });
-  assert.match(system, /NEVER state, imply or invent a number of months or any concrete timeframe/);
-  assert.match(system, /Naming a period is wrong even if it would sound more helpful/);
-  assert.ok(!/\d+ months/.test(PAYROLL_CONVERSION_FACT + PAYROLL_CONVERSION_INSTRUCTION), "the wording itself names no number of months");
+test("the offer's own wording never trips its own checker: the fact and the instruction state no period", () => {
+  // Behaviour, not a pinned sentence: whatever the wording becomes, it must not contain a period near a payroll cue, or
+  // the model would be handed an example of exactly what the check refuses.
+  assert.deepEqual(timeframeClaimsInBody(`${PAYROLL_CONVERSION_FACT} ${PAYROLL_CONVERSION_INSTRUCTION}`), []);
+});
+
+test("the instruction forbids stating or inventing a period but does not promise a check on 'imply'", () => {
+  assert.ok(/never state/i.test(PAYROLL_CONVERSION_INSTRUCTION) && /timeframe/i.test(PAYROLL_CONVERSION_INSTRUCTION));
+  assert.ok(!/\bimply\b/i.test(PAYROLL_CONVERSION_INSTRUCTION), "no guard can check an implication, so the instruction must not promise one");
 });
 
 test("the flag on changes only the system prompt: the user prompt is byte-identical", () => {
@@ -55,44 +59,88 @@ const POSITIVES: Array<[string, string]> = [
   ["es digits", "Después de 6 meses pasan a tu nómina."],
   ["es spelled", "A los tres meses la persona pasa a tu nómina."],
   ["es spelled, accented source", "Al cabo de seis meses se suman a tu planilla."],
-  ["es range", "Entre 3 y 6 meses después, pasan a tu equipo."],
-  ["es hyphen range", "Tras 3-6 meses, pasan a tu equipo."],
+  ["es range", "Entre 3 y 6 meses después, pasan a tu nómina."],
+  ["es hyphen range", "Tras 3-6 meses, pasan a tu nómina."],
+  ["es thirteen", "A los trece meses pasan a tu nómina."],
+  ["es singular word", "Después de un mes pasan a tu nómina."],
+  ["es a year", "Después de un año pasan a tu nómina."],
+  ["es half a year", "Después de medio año pasan a tu nómina."],
+  ["es days", "Luego de 90 días pasan a tu nómina."],
+  ["es weeks", "A las 8 semanas pasan a tu nómina."],
+  ["es completed adjective after unit", "Tras seis meses completos pasan a tu nómina."],
+  ["es ordinal month", "Al sexto mes pasan a tu nómina."],
+  ["es month number", "Desde el mes 6 pasan a tu nómina."],
+  ["es figure in parentheses", "Dentro de seis (6) meses pasan a tu nómina."],
+  ["es quarters", "Tras 2 trimestres pasan a tu nómina."],
+  ["es plantilla cue", "A los 6 meses pasan a tu plantilla."],
   ["en digits after", "After 6 months they join your payroll."],
   ["en digits in", "In 3 months they can move onto your payroll."],
   ["en spelled", "After three months they join your payroll."],
   ["en hyphenated modifier", "A 6-month path to your payroll."],
-  ["en twelve", "Within twelve months they are yours."],
-  ["pt digits", "Depois de 6 meses passam para a sua folha."],
+  ["en non-breaking hyphen", "A 6\u2011month path to your payroll."],
+  ["en en-dash", "A 6\u2013month path to your payroll."],
+  ["en twelve", "Within twelve months they are on your payroll."],
+  ["en a year", "After a year they join your payroll."],
+  ["en two years", "After two years they join your payroll."],
+  ["en days", "After 90 days they join your payroll."],
+  ["en full months", "After 6 full months they join your payroll."],
+  ["en calendar months", "After 6 calendar months they join your payroll."],
+  ["en plus sign", "After 6+ months they join your payroll."],
+  ["en abbreviation", "After 6 mo they join your payroll."],
+  ["en sixty", "After sixty months they join your payroll."],
+  ["en half a year", "After half a year they join your payroll."],
+  ["en singular word", "After one month they join your payroll."],
+  ["en ordinal", "In the 6th month they move onto your payroll."],
+  ["en convert cue", "After 6 months they convert to your team at no fee."],
+  ["pt digits", "Depois de 6 meses passam para a sua folha de pagamento."],
   ["pt accented", "Após três meses passam para a folha de pagamento."],
-  ["pt singular unit", "Em 1 mês já estão na sua folha."],
+  ["pt singular unit", "Em 1 mês já estão na sua folha de pagamento."],
+  ["pt a year", "Em um ano passam para a folha de pagamento."],
+  ["window edge: a period 35 characters before the cue", "A los 6 meses de trabajo conjunto ya pasan a tu nómina."],
 ];
 for (const [label, text] of POSITIVES) {
-  test(`timeframeClaimsInBody flags a stated period: ${label}`, () => {
+  test(`timeframeClaimsInBody flags a stated period near a payroll cue: ${label}`, () => {
     assert.ok(timeframeClaimsInBody(text).length > 0, text);
   });
 }
 
 const NEGATIVES: Array<[string, string]> = [
-  ["closing ask, es", "¿Tendrías 15 minutos la semana próxima para conversar?"],
-  ["closing ask, en", "Would a 15-minute call next week make sense? Maybe 15 minutes."],
-  ["developer count", "Somos más de 2.000+ desarrolladores pre-validados."],
-  ["founding year", "Desarrollamos software desde 2011 en cuatro oficinas."],
-  ["team size", "Trabajamos con equipos de 5 personas, senior."],
+  ["closing ask, es", "¿Tendrías 15 minutos la semana próxima para conversar sobre cómo pasan a tu nómina?"],
+  ["closing ask, en", "Would a 15-minute call next week make sense to cover how they join your payroll? Maybe 15 minutes."],
+  ["developer count", "Somos más de 2.000+ desarrolladores pre-validados y pasan a tu nómina."],
+  ["founding year", "Desarrollamos software desde 2011 y después de unos meses pasan a tu nómina."],
+  ["team size", "Trabajamos con equipos de 5 personas, senior, que pasan a tu nómina."],
   ["open period, es", "Después de unos meses pasan a tu nómina; los detalles los vemos en la llamada."],
   ["open period, en", "After some months, or a few months in, they can join your payroll."],
   ["open period, pt", "Depois de alguns meses passam para a sua folha de pagamento."],
-  ["monthly without figure", "Un cargo mensual, sin 5 desarrolladores extra."],
-  ["digit glued to a letter", "Usamos el plan x12 meses solo como etiqueta."],
+  ["vague within days, en", "Within days you have the team; after some months they can join your payroll."],
+  ["vague en pocos dias, es", "En pocos días tenés el equipo y, más adelante, pasan a tu nómina."],
+  ["placement speed with a figure, other sentence", "Con Avalith, en 5 días tenés el equipo armado. Después de algunos meses pasan a tu nómina sin cargo."],
+  ["one day is the vague idiom", "Algún día pasan a tu nómina, y one day they join your payroll."],
+  ["ad-derived contract in a hook, no cue in the sentence", "Vi que el contrato es de 12 meses. Después de unos meses pasan a tu nómina."],
+  ["ad-derived hyphenated contract, no cue in the sentence", "The 6-month contract suggests a rush. After some months they can join your payroll."],
+  ["ad-derived trial, no cue anywhere", "Mencionan 2 meses de prueba y un equipo en crecimiento."],
+  ["period more than 40 characters from the cue, same sentence", "El contrato es de 12 meses, y como parte de lo que hacemos con perfiles senior de backend y datos, a veces pasan a tu nómina."],
+  ["month unit present but no number before it", "El plan se factura por mes y suma 5 desarrolladores a tu nómina."],
+  ["digit glued to a letter", "Usamos la etiqueta x12 meses en la nómina."],
+  ["decimal thousands before a unit", "Pasan a tu nómina; son 2.000 dias de experiencia acumulada."],
+  ["a month without a payroll cue", "Hace 6 meses publicaron la vacante; después de unos meses lo vemos en la llamada."],
 ];
 for (const [label, text] of NEGATIVES) {
   test(`timeframeClaimsInBody lets through: ${label}`, () => {
-    // "x12 meses" must stay unmatched: the look-behind refuses a figure glued to a letter.
     assert.deepEqual(timeframeClaimsInBody(text), [], text);
   });
 }
 
 test("timeframeClaimsInBody returns the offending fragment so the retry can quote it", () => {
-  assert.deepEqual(timeframeClaimsInBody("A los TRES meses; luego, in 6 months."), ["tres meses", "6 months"]);
+  assert.deepEqual(timeframeClaimsInBody("A los TRES meses pasan a tu nómina; luego, in 6 months they join your payroll."), ["tres meses", "6 months"]);
+});
+
+test("timeframeClaimsInBody gives the same answer when called twice with the same input", () => {
+  // The pattern is global and stateful (lastIndex): a shared instance reused across calls would skip the second match.
+  const text = "Después de 6 meses pasan a tu nómina.";
+  assert.deepEqual(timeframeClaimsInBody(text), timeframeClaimsInBody(text));
+  assert.equal(timeframeClaimsInBody(text).length, 1);
 });
 
 // ---- enforcement in the generator ---------------------------------------------------------------------------------
@@ -148,6 +196,13 @@ test("with the flag off, a stated period in the body is not checked and costs no
 test("an open-ended body with the flag on passes in one call", async () => {
   const calls: Call[] = [];
   const r = await runGenerateOutreachMessage(input, 0, fake([OPEN], calls));
+  assert.equal(r.ok, true);
+  assert.equal(calls.length, 1);
+});
+
+test("with the flag on, an ad-derived contract length in the hook is NOT refused and costs no retry", async () => {
+  const calls: Call[] = [];
+  const r = await runGenerateOutreachMessage(input, 0, fake([reply("Hola, vi que el contrato es de 12 meses. Después de unos meses pasan a tu nómina. ¿Tendrías 15 minutos?")], calls));
   assert.equal(r.ok, true);
   assert.equal(calls.length, 1);
 });

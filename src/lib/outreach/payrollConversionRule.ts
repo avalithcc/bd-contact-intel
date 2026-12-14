@@ -21,6 +21,15 @@
  * fragment, and a draft that still carries one is discarded (generateMessage.ts), never silently edited and never
  * kept. Kept-and-logged (the `usted` choice) is not available here: that choice leans on approval refusing the same
  * body, and no approval check reads this rule yet.
+ *
+ * WHAT IS ENFORCED AND WHAT IS ONLY ASKED. The instruction forbids stating or inventing a period. The check below can
+ * only see an EXPLICIT quantity of time (a figure or numeral and a unit, an ordinal month, "a year", "half a year").
+ * It cannot see an implication ("pronto", "soon after the pilot", "once they are settled"): that stays prompt-only, which
+ * is why the instruction no longer says "imply" - it must not promise a guard that does not exist.
+ *
+ * KNOWN GAP, DELIBERATE: nothing re-checks this at approval time, and the draft does not record that it was generated
+ * with the offer on. That belongs to the slice that wires Sequences; until then the offer is only reachable from the
+ * per-message generation paths, which run this check themselves.
  */
 import { normalizeSubject } from "./subjectRules";
 
@@ -40,61 +49,163 @@ export const PAYROLL_CONVERSION_FACT =
 export const PAYROLL_CONVERSION_INSTRUCTION = [
   "PAYROLL OFFER (enabled by the sender for this message): you MAY offer that Avalith places specific profiles who, after some months, can move onto their own payroll with no fee. Make it at most once, in plain words, and never in the subject line.",
   "When the CONCESSION above is earned, let it resolve into this offer instead of stopping at a defined workstream: the profile is not something to outsource, and the way Avalith places it is that the person ends up on their payroll rather than staying outsourced. When the concession is NOT earned, skip the concession as rule 4 says and make the offer without that framing.",
-  'NEVER state, imply or invent a number of months or any concrete timeframe for the move to payroll. Keep it open ("after some months", "a few months in", and the equivalent in the message language) and leave the specifics for the call. Naming a period is wrong even if it would sound more helpful: the period is deliberately left open and is not yours to fill.',
+  'NEVER state or invent a number of months or any concrete timeframe for the move to payroll. Keep it open ("after some months", "a few months in", and the equivalent in the message language) and leave the specifics for the call. Naming a period is wrong even if it would sound more helpful: the period is deliberately left open and is not yours to fill.',
 ].join(" ");
 
-// A number directly before a month unit. All text is compared accent-stripped and lowercased (normalizeSubject), so
-// "três", "mês" and "meses" are matched as "tres", "mes" and "meses".
+// All text is compared accent-stripped and lowercased (normalizeSubject), so "três", "mês", "año" and "meses" are matched
+// as "tres", "mes", "ano" and "meses".
+//
+// SPELLED NUMERALS: 2-20, plus 24, 30, 60 and 90 in Spanish, Portuguese and English. Beyond that a model writes digits
+// ("18 meses", "36 months"), and digits are matched up to three figures, so the list only needs the words a model
+// actually spells out. "un/una/um/uma/one/a/an" are NOT numerals here; they are handled by SINGULAR below.
 const NUMBER_WORDS = [
-  // Spanish and Portuguese ("tres", "dos", "dois", "duas" ...). "un"/"una"/"um"/"uma" are deliberately absent, see below.
-  "dos", "dois", "duas", "tres", "cuatro", "quatro", "cinco", "seis", "siete", "sete", "ocho", "oito", "nueve", "nove",
-  "diez", "dez", "once", "onze", "doce", "doze", "quince", "quinze", "dieciocho", "dezoito", "veinte", "vinte",
-  "veinticuatro", "vinte e quatro",
-  // English
-  "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "fifteen", "eighteen", "twenty",
-];
+  "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince",
+  "dieciseis", "diecisiete", "dieciocho", "diecinueve", "veinte", "veinticuatro", "treinta", "sesenta", "noventa",
+  "dois", "duas", "quatro", "sete", "oito", "nove", "dez", "onze", "doze", "treze", "quinze", "dezesseis", "dezessete",
+  "dezoito", "dezenove", "vinte e quatro", "vinte", "trinta", "sessenta",
+  "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
+  "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "sixty", "ninety",
+].sort((x, y) => y.length - x.length);
+
+const L = "[\\p{L}\\p{N}_]";
+// Hyphen, non-breaking hyphen, figure dash, en dash, em dash, horizontal bar and minus: models and word processors emit
+// all of them for "6-month".
+const HY = "[\\-\\u2010-\\u2015\\u2212]";
+const SEP = `(?:\\s+|${HY}+)`;
+// A figure up to three digits with an optional decimal ("6", "1,5"). The look-behind refuses a figure glued to a letter or
+// digit ("x12 meses") and the tail of a thousands separator ("2.000 dias" would otherwise match "000 dias").
+const FIGURE = "\\d{1,3}(?:[.,]\\d{1,2})?";
+const NOT_GLUED = `(?<!${L}|\\d[.,])`;
+
+// Units. Months, years, weeks, days, quarters and semesters in es/pt/en (accent-stripped), plus "mo"/"mos".
+const UNITS = "mes(?:es)?|months?|anos?|years?|yrs?|semanas?|weeks?|dias?|days?|trimestres?|quarters?|semestres?|semesters?";
+const ABBREVIATIONS = "mos?";
+// An English adjective between the figure and the unit ("6 full months"). In es/pt the adjective FOLLOWS the unit
+// ("seis meses completos") so the unit is matched without help.
+const ADJECTIVE = "(?:full|whole|entire|calendar|working|business|consecutive|straight|solid)";
+// Ordinal months, years and weeks: "al sexto mes", "6th month". Days and quarters are left out: "primer dia" and "second
+// quarter" are calendar phrases far more often than periods.
+const ORDINALS = "primer|primero|primera|segundo|tercer|tercero|cuarto|quinto|sexto|septimo|octavo|noveno|decimo|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\\d{1,2}(?:st|nd|rd|th|o|a|\u00ba|\u00b0)";
 
 /**
- * `<number> <month unit>`, a one- or two-digit figure or a spelled-out numeral, then "mes/meses/mês" or "month(s)",
- * separated by whitespace or a hyphen ("6-month"). The look-behind refuses a figure glued to a letter or digit.
- * A range ("3 a 6 meses", "between three and six months") is caught through its last bound.
+ * Every explicit way of naming a stretch of time, as one pattern with a handful of alternatives. Global but always used
+ * through matchAll (which clones it), so there is no lastIndex state to leak between calls.
+ *
+ *   figure     "6 meses", "after 90 days", "6+ months", "6 mo", "(6) meses", "6 full months", "6-month" (any hyphen)
+ *   numeral    "tres meses", "trece meses", "sixty months"
+ *   SINGULAR   "un mes", "um mes", "una semana", "one month", "a year", "an year": a stated period like any other. The
+ *              earlier version excluded these as article collisions while still flagging the digit "1 mes", which was
+ *              inconsistent. They are included now because the check only runs NEAR a payroll cue, where an article
+ *              before a time unit is a period far more often than a coincidence. Excluded on purpose: "day" ("one day
+ *              they join your payroll" is the vague idiom the prompt wants), quarters (fraction: "a quarter of"), and the
+ *              Spanish/Portuguese article form of "a" ("a semana" is "the week" in Portuguese).
+ *   half       "medio año", "meio ano", "half a year"
+ *   ordinal    "al sexto mes", "6th month", "primer mes"
+ *   month N    "mes 6", "month 6". Digits only: "month four developers" would collide with a count.
  */
 const TIMEFRAME_CLAIM = new RegExp(
-  `(?<![\\p{L}\\p{N}_])(?:\\d{1,2}|${NUMBER_WORDS.join("|")})(?:\\s+|-)(?:meses|mes|months?)(?![\\p{L}\\p{N}_])`,
+  [
+    // figure or numeral + (adjective) + unit
+    `${NOT_GLUED}\\(?(?:${FIGURE}|${NUMBER_WORDS.join("|")})\\)?\\+?${SEP}(?:${ADJECTIVE}${SEP})?(?:${UNITS}|${ABBREVIATIONS})(?!${L})`,
+    // es/pt singular
+    `(?<!${L})(?:un|una|um|uma)${SEP}(?:mes|ano|semana|semestre)(?!${L})`,
+    // en singular
+    `(?<!${L})(?:one|a|an)${SEP}(?:${ADJECTIVE}${SEP})?(?:month|year|week|semester)(?!${L})`,
+    // half a year
+    `(?<!${L})(?:medio|meio|half(?:\\s+an?)?)${SEP}(?:ano|year)(?!${L})`,
+    // ordinal + month/year/week
+    `(?<!${L})(?:${ORDINALS})${SEP}(?:mes|month|ano|year|semana|week)(?!${L})`,
+    // "mes 6" / "month 6"
+    `(?<!${L})(?:mes|month)\\s+\\d{1,2}(?![\\p{L}\\p{N}_.,])`,
+  ].join("|"),
   "gu",
 );
 
 /**
- * The stated periods present in a body, as written (accent-stripped and lowercased); empty when the body keeps the period
- * open. Language-independent on purpose: the offer can be made in any language, so unlike the usted check this one does
- * not wait for Spanish.
+ * The words that make a sentence be about the move to payroll, accent-stripped. Built from what the prompt itself can
+ * produce ("move onto their own payroll", "ends up on their payroll", "conversion charge") and the common renderings in
+ * the message languages: nomina, planilla and plantilla (staff list), planta (Argentine "pasar a planta"), folha (de
+ * pagamento), "relacion de dependencia", conversion/convert/convierte.
+ */
+const PAYROLL_CUE = new RegExp(
+  `(?<!${L})(?:nominas?|planillas?|plantillas?|planta|payroll|folha|relacion de dependencia|conversion(?:es)?|convert\\w*|conviert\\w*)(?!${L})`,
+  "gu",
+);
+
+// Sentence ends: terminal punctuation followed by whitespace or the end ("2.000" and "6.5" are not ends), or a newline.
+const SENTENCE_END = /[.!?;]+(?=\s|$)|\n+/g;
+
+/**
+ * How far, in characters of the normalised text, a stated period may sit from a payroll cue and still count. A period
+ * only counts when it is in the SAME SENTENCE as a cue and no more than this far from it (edge to edge).
  *
- * Deliberately NARROW: only `<number> <months>`. Every form that collides with something a draft legitimately says is
- * left out, because a false positive rejects a draft that reads perfectly.
+ * WHY SCOPED AT ALL. The first version scanned the whole subject and body. A hook that cites an ad ("el contrato es de
+ * 12 meses", "6-month contract", "2 meses de prueba") was refused as a payroll period, the retry feedback blamed the
+ * payroll offer, and after two retries the BD got `timeframeStated` for a draft that read perfectly. A period unrelated
+ * to the payroll move is none of this rule's business.
  *
- *   minutes   "15 minutos" / "15 minutes" - the closing ask (rule 9). Not a month unit, so it never matches.
- *   counts    "2.000+ desarrolladores", "equipos de 5 personas", a number of roles - no month unit follows.
- *   years     "desde 2011" and "founded in 2011" - a calendar year is not a period. Periods in YEARS ("after two years")
- *             are EXCLUDED too: "10 años de experiencia" is an ordinary claim about a profile and would be refused.
- *   days, weeks  EXCLUDED: "within days" is one of Avalith's own facts and "la semana próxima" is the closing ask. A
- *             conversion stated in weeks or days is a known blind spot.
- *   vague     "unos meses", "algunos meses", "after some months", "a few months", "a couple of months": the intended
- *             wording. No figure, no match.
- *   singular  "un mes", "one month", "um mês": EXCLUDED. "un/one/um" are also the article, and "el primer mes" and "a month
- *             of" appear in unrelated sentences; a spelled-out "one" is rare as a conversion period.
- *   ordinals  "sexto mes", "6th month": EXCLUDED, no figure directly before the unit.
- *   digits glued to a letter ("x12 meses") do not match.
+ * WHY THIS WINDOW. Same sentence, because a period in another sentence is not "the period for the move to payroll"
+ * however close it is; and at most 40 characters, because the claims worth catching are tight ("a los 6 meses pasan a tu
+ * nómina" is 3 characters apart, "después de 6 meses de trabajo conjunto, pasan a tu nómina" is about 35) while Avalith's
+ * placement-speed fact ("en 5 días tenés el equipo") and an ad detail tend to share a long sentence with the offer.
+ *   LETS THROUGH: a period 41+ characters from the cue in one sentence, e.g. "el contrato es de 12 meses, y como parte
+ *     de lo que hacemos con perfiles senior de backend y datos, a veces pasan a tu nómina". If the model really means
+ *     that period for the move, that padded sentence leaks it. The leak is accepted: a refused draft costs a retry and
+ *     then a discarded draft, and the owner prefers a rare leak to refusing drafts that read perfectly.
+ *   WOULD OTHERWISE REFUSE (whole-text scan or a much wider window): every ad-derived duration in a hook that merely
+ *     shares the message with the offer.
+ */
+export const PAYROLL_CUE_WINDOW = 40;
+
+/**
+ * The stated periods in a body that sit near a payroll cue, as written (accent-stripped and lowercased); empty when the
+ * body keeps the period open. Language-independent on purpose: the offer can be made in any language, so unlike the
+ * usted check this one does not wait for Spanish.
+ *
+ * Deliberately NARROW. Each of these is left alone, and the test file pins every one:
+ *
+ *   minutes   "15 minutos" / "15 minutes" - the closing ask (rule 9). Minutes are not a unit here.
+ *   counts    "2.000+ desarrolladores", "equipos de 5 personas": no time unit follows.
+ *   calendar years  "desde 2011", "founded in 2011": a year is not a period, and a four-digit figure is never one (the
+ *             figure is at most three digits).
+ *   years, weeks, days  ARE units ("after a year", "after 90 days"), and "10 años de experiencia" would match
+ *             `\d{1,2} años`. That is exactly why the check is scoped to a payroll cue rather than dropping years.
+ *   placement speed  Avalith's own fact can surface as "en 5 días tenés el equipo": a figure and a day unit, so it MATCHES
+ *             the unit pattern. It passes only because it sits in another sentence, or beyond the window, from any
+ *             payroll cue. "within days" / "en pocos días" have no figure and never match.
+ *   closing ask  "la semana próxima", "next week": no figure or article before the unit.
+ *   vague     "unos meses", "algunos meses", "after some months", "a few months", "a couple of months", "algún día": the
+ *             intended wording.
  *
  * subjectRules.ts normalizeSubject is reused (lowercase and accent-stripped, the same normalisation every other body
- * check uses). containsWord is NOT: it matches ONE literal word, and this needs a figure-then-unit pattern, so bending it
- * would mean looping it over every number and unit combination.
+ * check uses). containsWord is NOT: it matches ONE literal word, and this needs a figure-then-unit pattern.
  *
  * Fragments are returned accent-stripped, not as written: a stripped string can differ in length from the original, so
  * mapping back to offsets would be a guess. They are for the retry feedback and the log, not for editing.
  *
- * The caller strips the compliance footer first where one is present (the retry loop in generateMessage.ts sees only the
+ * The caller strips the compliance footer first where one is present (the retry loops in generateMessage.ts see only the
  * model's own prose, so there is none to strip there).
  */
 export function timeframeClaimsInBody(text: string): string[] {
-  return normalizeSubject(text).match(TIMEFRAME_CLAIM) ?? [];
+  const normalized = normalizeSubject(text);
+  const found: string[] = [];
+  let start = 0;
+  const segments: Array<[number, number]> = [];
+  for (const end of normalized.matchAll(SENTENCE_END)) {
+    segments.push([start, end.index]);
+    start = end.index + end[0].length;
+  }
+  segments.push([start, normalized.length]);
+
+  for (const [from, to] of segments) {
+    const sentence = normalized.slice(from, to);
+    const cues = [...sentence.matchAll(PAYROLL_CUE)].map((m) => [m.index, m.index + m[0].length] as const);
+    if (cues.length === 0) continue;
+    for (const claim of sentence.matchAll(TIMEFRAME_CLAIM)) {
+      const cs = claim.index;
+      const ce = cs + claim[0].length;
+      if (cues.some(([us, ue]) => Math.max(0, us - ce, cs - ue) <= PAYROLL_CUE_WINDOW)) found.push(claim[0]);
+    }
+  }
+  return found;
 }
