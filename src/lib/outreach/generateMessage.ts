@@ -387,9 +387,20 @@ export async function runGenerateOutreachMessage(
       };
     }
 
-    // Casual Spanish chat drops the opening "¿"/"¡"; the prompt asks for
-    // that, and this guarantees it even if the model slips.
-    const cleaned = (input.language === "es" ? text.replace(/[¿¡]/g, "") : text).trim();
+    // The DM gets the SAME repair the email body gets (withSpanishMarks above), because the prompt asks for the opening
+    // "¿"/"¡" on BOTH channels — languageInstruction in messagePrompt.ts states it for Spanish with no channel condition.
+    //
+    // This line used to DELETE every mark, with a comment saying the prompt asked for that. It did, once: the marks were
+    // banned to sound like a real chat message, and the owner reversed it on 2026-11-19 ("corregí el signo de
+    // interrogación"). addSpanishOpeningMarks was then added for the email path, the prompt instruction was rewritten to
+    // demand the marks on every channel, and this stripper was simply left behind. So the prompt ordered the marks and
+    // this deleted them, on every Spanish DM, until 2026-12-14. Dropping "¿" is a spelling mistake in Spanish that every
+    // reader notices, not a register, and these go to Argentina and the whole region.
+    //
+    // The lesson, which cost two separate bugs in this file: when a rule is stated for every channel, check every
+    // channel's EXIT path, and never trust a comment that tells you what the prompt says — read the prompt.
+    // addSpanishOpeningMarks is a no-op for any language but Spanish, so no channel condition is needed here either.
+    const cleaned = addSpanishOpeningMarks(text, input.language).trim();
     if (!cleaned) return { ok: false, errorKey: "generationFailed" };
     // Same cap as the email body (MAX_BODY_CHARS) — a degenerate or
     // injection-influenced response could otherwise push an unbounded DM
