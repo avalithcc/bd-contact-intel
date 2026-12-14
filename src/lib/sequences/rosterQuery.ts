@@ -10,7 +10,7 @@ import { termContainsSql } from "@/lib/search/accentInsensitive";
 
 export const ROSTER_PICKER_MAX_LIMIT = 200;
 
-type CompanyAliasTarget = "jp" | "c";
+type CompanyAliasTarget = "jp" | "c" | "tc";
 
 /**
  * THE "this row belongs to the company of `person p`" predicate: the row's `company_key` is the person's own, or the
@@ -26,7 +26,10 @@ type CompanyAliasTarget = "jp" | "c";
  * `as any` cast; the union type is only the compile-time layer on top. Do not "simplify" the lookup back to a template
  * interpolation: that would make the guarantee compile-time only.
  */
-const ALIAS_SQL_TEXT: Record<CompanyAliasTarget, string> = { jp: "jp", c: "c" };
+// "tc" is target_company, joined by approvalQueries.ts to recover the posting company's DISPLAY NAME: the vocabulary
+// check exempts the recipient's own company name from the body, and generation resolves that name through the alias
+// too, so reading it without the alias refused drafts generation had just accepted.
+const ALIAS_SQL_TEXT: Record<CompanyAliasTarget, string> = { jp: "jp", c: "c", tc: "tc" };
 export const sameCompanyAs = (alias: CompanyAliasTarget): SQL => {
   const a = ALIAS_SQL_TEXT[alias];
   return sql.raw(`(${a}.company_key = p.company_key or ${a}.company_key in (select ca.company_key from company_alias ca where ca.alias_key = p.company_key))`);

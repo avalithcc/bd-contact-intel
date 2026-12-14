@@ -301,11 +301,68 @@ export function validateSubject(subject: string, opts: { senderName?: string | n
  * long prose from an engineering-staffing company, and "microservices" must not be refused for containing "services".
  * The capacidad/senior co-occurrence is NOT applied here for the same reason: across a whole body the two words
  * legitimately appear far apart.
+ *
+ * The recipient's OWN company name is exempt from the scan. The prompt orders the model to name the company (the subject
+ * header and the reference-style exemplar both do), so for "ASSERT Solutions" every body contains "solutions" and no retry
+ * can fix it: refusing it refuses a word the BD cannot change, and the draft dead-ends forever. This mirrors what
+ * validateSubject already does by checking the topic only and never the company segment. Measured in production by
+ * scripts/measure/banned-vocabulary-in-company-names.ts: 402 company names carry a banned term, 564 live people, 21
+ * reachable by email.
+ *
+ * Carve-out: a name whose WORDS are all banned vocabulary is not exempted - "Soluciones" (production has one, 1
+ * reachable contact), but also "Staff", "Senior", "Capacity" and "Solutions." with its punctuation. The name and the
+ * vendor word cannot be told apart, so the body stays refused and a human decides, which is the owner's call.
+ *
+ * A HIT IS EXEMPT ONLY WHERE IT LIES ENTIRELY INSIDE AN OCCURRENCE OF THE NAME. The first two versions of this removed
+ * the name from the text and then scanned what was left, and both leaked: removing a raw substring let a company named
+ * "Staff" delete the "staff" of "staff augmentation", and even whole-word removal let the phrase run PAST the name -
+ * "Acme Staff augmentation" for a company called "Acme Staff" came back clean. Containment cannot leak that way,
+ * because the phrase is found in the UNTOUCHED text and the name only decides whether that one hit is forgiven.
+ * Both leaks were found by adversarial review before this shipped, and both are pinned in tests/unit/bodyVocabulary.test.ts.
  */
-export function bannedTermsInBody(text: string): string[] {
+export function bannedTermsInBody(text: string, companyNames: readonly (string | null | undefined)[] = []): string[] {
   const normalized = normalizeSubject(text);
-  return SUBJECT_BANNED_PHRASES.filter((term) => containsWord(normalized, normalizeSubject(term)));
+  const exempt = companyNameSpans(normalized, companyNames);
+  return SUBJECT_BANNED_PHRASES.filter((term) =>
+    wordSpans(normalized, normalizeSubject(term)).some(([start, end]) => !exempt.some(([from, to]) => start >= from && end <= to)),
+  );
 }
+
+/** The same character class containsWord treats as a word boundary, so a span and a match cannot disagree. */
+const WORD_EDGE = "[^\\p{L}\\p{N}_]";
+
+/** A company name can legitimately hold ".", "(", "+" or "&", and its words are interpolated into a RegExp below. */
+const escapeForRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Both edges are LOOKAROUNDS, so two consecutive occurrences cannot share a boundary and leave the second unseen. */
+function wordSpans(haystack: string, pattern: string): Array<[number, number]> {
+  const re = new RegExp(`(?<=^|${WORD_EDGE})${pattern}(?=$|${WORD_EDGE})`, "gu");
+  return [...haystack.matchAll(re)].map((m) => [m.index, m.index + m[0].length]);
+}
+
+/**
+ * Where the recipient's own company name appears in the normalized body. The name's punctuation and spacing are rebuilt
+ * as "any run of non-word characters", so a stored "ASSERT  Solutions" still matches "ASSERT Solutions" in prose and
+ * "A+ Solutions (LATAM)" matches itself.
+ */
+function companyNameSpans(normalized: string, companyNames: readonly (string | null | undefined)[]): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  for (const name of companyNames) {
+    const words = name ? [...normalizeSubject(name).matchAll(/[\p{L}\p{N}_]+/gu)].map((m) => m[0]) : [];
+    if (!words.length || words.every((w) => BANNED_VOCABULARY_WORDS.has(w))) continue;
+    spans.push(...wordSpans(normalized, words.map(escapeForRegExp).join(`${WORD_EDGE}+`)));
+  }
+  return spans;
+}
+
+/**
+ * Every WORD of the banned vocabulary. Read by the carve-out above over the name's punctuation-stripped words, so
+ * "Solutions." and "Staff Augmentation" are covered without listing a form of each. Measured on production: carving out
+ * the words rather than only the whole phrases costs exactly ONE company ("Soluciones"), so it is free.
+ */
+const BANNED_VOCABULARY_WORDS: ReadonlySet<string> = new Set(
+  SUBJECT_BANNED_PHRASES.flatMap((phrase) => normalizeSubject(phrase).split(/\s+/u)),
+);
 
 /** One line per violation, appended to a retry so the model is told what it broke rather than asked again blindly. */
 export function describeViolations(violations: readonly SubjectViolation[]): string {

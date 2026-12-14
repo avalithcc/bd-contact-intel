@@ -19,7 +19,7 @@ import { COMPLIANCE_CONFIG } from "./config";
 import { SEQUENCE_DETAIL_MEMBER_LIMIT } from "./detailQueries";
 import { canTransition, type MemberState } from "./memberState";
 import { LOCK_MS } from "@/lib/scheduledEmail/plan";
-import { audienceFactsSql } from "./rosterQuery";
+import { audienceFactsSql, sameCompanyAs } from "./rosterQuery";
 import { audienceInputsFromRow } from "./audienceInputs";
 import { parseSchedule, reminderReleaseAt } from "./schedule";
 import { resolveSequenceSend, type SendChoice, type SendMomentRefusal } from "./sendMoment";
@@ -78,15 +78,28 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * all of them in ONE read. Same inputs and same resolver as the draft step and the roster add, so approval, drafting and the release
  * re-check cannot disagree.
  */
-async function audiencesNow(tx: Tx, personIds: readonly string[]): Promise<Map<string, { address: ComplianceAddress | null; language: AudienceLanguage | null; preferred: unknown }>> {
+async function audiencesNow(tx: Tx, personIds: readonly string[]): Promise<Map<string, { address: ComplianceAddress | null; language: AudienceLanguage | null; preferred: unknown; companyNames: (string | null)[] }>> {
   if (!personIds.length) return new Map();
   const ids = sql.join(personIds.map((id) => sql`${id}::uuid`), sql`, `);
+  // `tc.display_name` joins the SAME two candidate names generation exempts from the vocabulary scan. subjectCompanyName
+  // (messagePrompt.ts) prefers the posting company's display name over the person's own `company`, so a body can name
+  // "ASSERT Solutions Inc." while the person row says "ASSERT Solutions". Reading only one of them refused a draft that
+  // generation had just accepted - the dead end moved one step later instead of being removed. Found by review.
+  // A LEFT JOIN: a person with no company_key, or a key with no target company, simply contributes no second name.
+  //
+  // The join goes through `sameCompanyAs`, the one alias-aware clause the whole system shares, NOT a hand-written
+  // copy: generation resolves the posting company through the alias too (getCompanyPostingsForKey), so matching on the
+  // raw `p.company_key` left an alias-keyed person with a null display name here while generation had the canonical
+  // one - a body naming "ASSERT Solutions Inc." generated and was then refused at approval, which is the dead end this
+  // change exists to remove, moved one step later. A unit test refuses any inline copy of the clause (#372-#374), and
+  // it caught this one before it was committed.
   const rows = (await tx.execute(sql`
-    select p.id::text as person_id, p.preferred_language, ${audienceFactsSql}
-    from person p where p.id in (${ids})`)) as unknown as ({ person_id: string; preferred_language: unknown } & Record<string, unknown>)[];
+    select p.id::text as person_id, p.preferred_language, p.company, tc.display_name, ${audienceFactsSql}
+    from person p left join target_company tc on ${sameCompanyAs("tc")}
+    where p.id in (${ids})`)) as unknown as ({ person_id: string; preferred_language: unknown; company: string | null; display_name: string | null } & Record<string, unknown>)[];
   return new Map(rows.map((r) => {
     const audience = resolveComplianceAudience(audienceInputsFromRow(r));
-    return [r.person_id, { address: audience?.address ?? null, language: audience?.language ?? null, preferred: r.preferred_language }];
+    return [r.person_id, { address: audience?.address ?? null, language: audience?.language ?? null, preferred: r.preferred_language, companyNames: [r.display_name ?? null, r.company ?? null] }];
   }));
 }
 
@@ -124,7 +137,7 @@ async function approve(bdId: string, memberIds: readonly string[], gated: boolea
       // The language of today is the resolver's (one-off > preferred > audience); a reminder is pinned to step 1's. A stored language that differs refuses the approval.
       const language = m && d ? { draft: d.language, today: languageNow(step, a?.language ?? null, { chosen: m.draftLanguage, preferred: a?.preferred }, step1Language.get(m.id)) } : undefined;
       const refusal = m && d ? complianceRefusal(a?.address ?? null, d.body, COMPLIANCE_CONFIG, language) : null;
-      const bodyCheck = d ? checkBodyVocabulary(d.body, COMPLIANCE_CONFIG) : null;
+      const bodyCheck = d ? checkBodyVocabulary(d.body, COMPLIANCE_CONFIG, a?.companyNames ?? []) : null;
       const bodyRefusal = bodyCheck && !bodyCheck.ok ? bodyCheck.reason : null;
       // Judged against the language the draft was WRITTEN in, not the language of today: the text being approved is the
       // stored Spanish one, and a draft whose audience language has since moved is already refused as wrong_language.

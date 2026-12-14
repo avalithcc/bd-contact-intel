@@ -114,18 +114,23 @@ export function subjectRuleOptions(input: BuildOutreachMessagePromptInput): { se
  * The two ends differ on purpose. A subject that still breaks the rule after the retries is returned and logged: a BD can
  * edit one line. A BODY that still carries banned vocabulary is NOT returned: `null` makes the caller fail the generation
  * visibly. The subject's log-and-return is what let 81.5% of live subjects break the rule unnoticed, and the body must not
- * repeat it. Approval refuses such a body too (approvalChecks.checkBodyVocabulary), so the two locks do not rely on each other.
+ * repeat it. Approval refuses such a body too (approvalChecks.checkBodyVocabulary), so the two locks do not rely on each
+ * other - both now exempt the recipient's OWN company name, and they are fed the SAME two candidate names (the posting
+ * company's display name and the person's own `company`) so that a draft this loop accepted cannot be refused at
+ * approval for the one word the BD has no way to change. Review caught that asymmetry before it shipped.
  */
 async function retryUntilRulesPass(
   first: ParsedEmailMessage,
   ctx: { system: string; prompt: string; input: BuildOutreachMessagePromptInput; generate: typeof generateText },
 ): Promise<ParsedEmailMessage | null> {
   const subjectOpts = subjectRuleOptions(ctx.input);
+  // Both spellings: the posting company's display name and the contact's own can differ, and the body may use either.
+  const bodyCompanyNames = [subjectOpts.companyName, ctx.input.contact.companyName];
   let current = first;
 
   for (let attempt = 1; attempt <= SUBJECT_RETRY_ATTEMPTS; attempt++) {
     const violations = validateSubject(current.subject, subjectOpts);
-    const bodyTerms = bannedTermsInBody(current.body);
+    const bodyTerms = bannedTermsInBody(current.body, bodyCompanyNames);
     // Spanish only, and on the model's prose as returned: the compliance footer is appended later, so there is nothing
     // to strip here (the approval-time check does strip it, because by then the footer is part of the stored body).
     //
@@ -159,7 +164,7 @@ async function retryUntilRulesPass(
       `[outreach] subject still breaks the rule after ${SUBJECT_RETRY_ATTEMPTS} retries: ${JSON.stringify({ subject: current.subject, violations: remaining })}`,
     );
   }
-  const remainingBody = bannedTermsInBody(current.body);
+  const remainingBody = bannedTermsInBody(current.body, bodyCompanyNames);
   if (remainingBody.length > 0) {
     console.error(`[outreach] body still carries banned vocabulary after ${SUBJECT_RETRY_ATTEMPTS} retries, draft discarded: ${JSON.stringify(remainingBody)}`);
     return null;

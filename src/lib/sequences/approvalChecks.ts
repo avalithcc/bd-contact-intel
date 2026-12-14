@@ -35,9 +35,9 @@ export type BodyCheck = { ok: true } | { ok: false; reason: BannedVocabularyReas
  * one splitter the system already has (it legitimately holds an address and opt-out text); a body with no footer is checked
  * whole, and is refused for the missing footer anyway.
  */
-export function checkBodyVocabulary(body: string, config: ComplianceConfig): BodyCheck {
+export function checkBodyVocabulary(body: string, config: ComplianceConfig, companyNames: readonly (string | null | undefined)[] = []): BodyCheck {
   const message = splitFooter(body, config)?.message ?? body;
-  const terms = bannedTermsInBody(message);
+  const terms = bannedTermsInBody(message, companyNames);
   return terms.length ? { ok: false, reason: bannedVocabularyReason(terms), terms } : { ok: true };
 }
 

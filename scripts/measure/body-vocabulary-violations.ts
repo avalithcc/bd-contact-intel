@@ -10,10 +10,11 @@ import { COMPLIANCE_CONFIG } from "@/lib/sequences/config";
 async function main() {
   await db.execute(sql`set session characteristics as transaction read only`);
   const rows = (await db.execute(sql`
-    select d.step, m.state, d.body, (d.approved_at is not null) as approved
+    select d.step, m.state, d.body, p.company, (d.approved_at is not null) as approved
     from sequence_draft d join sequence_member m on m.id = d.sequence_member_id
+    join person p on p.id = m.person_id
     where m.state in ('drafted', 'approved', 'sent') and d.body is not null
-  `)) as unknown as Array<{ step: number; state: string; body: string; approved: boolean }>;
+  `)) as unknown as Array<{ step: number; state: string; body: string; company: string | null; approved: boolean }>;
 
   const total = new Map<string, number>();
   const refused = new Map<string, number>();
@@ -21,7 +22,7 @@ async function main() {
   for (const r of rows) {
     const k = `step ${r.step} / ${r.state} / ${r.approved ? "approved" : "not approved"}`;
     total.set(k, (total.get(k) ?? 0) + 1);
-    const c = checkBodyVocabulary(r.body, COMPLIANCE_CONFIG);
+    const c = checkBodyVocabulary(r.body, COMPLIANCE_CONFIG, [r.company]);
     if (c.ok) continue;
     refused.set(k, (refused.get(k) ?? 0) + 1);
     for (const t of (parseBannedVocabularyReason(c.reason) ?? "").split(", ")) byTerm.set(t, (byTerm.get(t) ?? 0) + 1);
