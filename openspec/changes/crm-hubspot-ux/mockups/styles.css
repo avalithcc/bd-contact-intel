@@ -519,6 +519,10 @@ table.data.compact td { padding: 0.35rem var(--space-md); }
 .record-identity { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); padding-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border); }
 .record-identity h1 { font-size: var(--text-xl); }
 .record-identity .headline { color: var(--color-ink-soft); font-size: var(--text-base); }
+/* The app styles `.headline` with no required ancestor (src/app/design-system.css). This sheet only had the nested rule,
+   so the 34 mockups that use `.headline` outside a record header rendered it unstyled — a difference from the shipped
+   screen, in the mockups the owner approves AGAINST. Same declaration as the app's, so nothing here moves. */
+.headline { color: var(--color-ink-soft); font-size: var(--text-base); }
 .quick-actions { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--space-2xs); padding: var(--space-lg) 0; border-bottom: 1px solid var(--color-border); }
 .qa { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; font-size: 0.7rem; font-weight: 500; color: var(--color-ink-soft); background: none; border: 0; cursor: pointer; padding: 0; }
 .qa .qa-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--color-border-strong); background: var(--color-surface-2); color: var(--color-ink); transition: border-color var(--transition-fast), background var(--transition-fast); }
