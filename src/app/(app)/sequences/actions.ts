@@ -36,6 +36,7 @@ import {
   saveDraftEdit,
   setMemberDraftLanguage,
   setMemberOfferPayrollConversion,
+  setMemberDraftRegister,
   setMemberPreferredLanguage,
   type DraftBatchResult,
   type KeepLanguageResult,
@@ -44,6 +45,7 @@ import {
   type SetPayrollOfferResult,
 } from "@/lib/sequences/draftQueries";
 import { parseLanguageChoice } from "@/lib/sequences/languageChoice";
+import { parseRegisterChoice } from "@/lib/sequences/spanishRegister";
 import { validConfirmations } from "@/lib/sequences/draftCompose";
 import { recordOptOutForMember, type OptOutResult } from "@/lib/sequences/optOutQueries";
 import {
@@ -122,6 +124,25 @@ export async function chooseDraftLanguage(memberId: string, language: unknown): 
   if (!chosen || !isUuid(memberId)) return { ok: false, error: !chosen ? "invalid_language" : "not_found" };
   const me = await getCurrentBd();
   return setMemberDraftLanguage(me.id, memberId, chosen);
+}
+
+/**
+ * Records the Spanish register a person chose for ONE member's draft, with who and when from the signed-in BD (the three draft_register
+ * columns, written together, like the language). Only "voseo" or "neutral" is accepted, validated here at the boundary; anything else,
+ * including a missing value, is refused, and clearing the choice is its own action. Generates nothing.
+ */
+export async function chooseDraftRegister(memberId: string, register: unknown): Promise<SetLanguageResult | { ok: false; error: "invalid_register" }> {
+  const chosen = parseRegisterChoice(typeof register === "string" ? register : null);
+  if (!chosen || !isUuid(memberId)) return { ok: false, error: !chosen ? "invalid_register" : "not_found" };
+  const me = await getCurrentBd();
+  return setMemberDraftRegister(me.id, memberId, chosen);
+}
+
+/** "Volver al registro resuelto": clears the choice, so the contact's own country decides again. */
+export async function clearDraftRegister(memberId: string): Promise<SetLanguageResult> {
+  if (!isUuid(memberId)) return { ok: false, error: "not_found" };
+  const me = await getCurrentBd();
+  return setMemberDraftRegister(me.id, memberId, null);
 }
 
 /** "Mantener en {idioma}": the server reads the stored draft's language itself and refuses when there is nothing to keep (draftQueries.keepDraftLanguage). */

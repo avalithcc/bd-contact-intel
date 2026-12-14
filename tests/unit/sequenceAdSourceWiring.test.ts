@@ -31,7 +31,7 @@ test("the default source of every draft is the stored-only read, so a loop can n
 });
 
 test("the read-only preview and the cron's reminder path never fetch", () => {
-  assert.match(queries, /input = await memberDraftInput\(bdId, facts\.r, facts\.audience, overrides, [^;]*, readStoredPostingDescriptions, facts\.payrollOffer\);/);
+  assert.match(queries, /input = await memberDraftInput\(bdId, facts\.r, facts\.audience, overrides, [^;]*, readStoredPostingDescriptions, facts\.payrollOffer, facts\.register\);/);
   const release = code("src/lib/sequences/releaseQueries.ts");
   assert.match(release, /generateReminderDraft\(c\.ownerBdId, c\.sequenceId, c\.id\)/, "the release runner passes no deps, so no adSource override");
 });

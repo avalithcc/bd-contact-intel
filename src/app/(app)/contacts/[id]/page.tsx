@@ -29,6 +29,7 @@ import { isAdminRole } from "@/lib/auth/adminRole";
 import { getDictionary, getLocale } from "@/lib/i18n/server";
 import { describeStatusReason, pickContactRecordLabels } from "@/lib/contacts/labels";
 import { pickGenerateMessageLabels } from "@/lib/outreach/messageLabels";
+import { personRegisterDefault } from "@/lib/outreach/personRegister";
 import { linkedinProfileHref } from "@/lib/contacts/linkedinProfile";
 import { getCompanyByKey, getCompanyContactCount } from "@/lib/companies/queries";
 import { getCompanyPostingsForKey } from "@/lib/hiring/queries";
@@ -133,6 +134,8 @@ export default async function ContactRecordPage({ params, searchParams }: Contac
   const dict = await getDictionary();
   const l = pickContactRecordLabels(dict);
   const messageLabels = pickGenerateMessageLabels(dict);
+  // Where the generate dialogs' "Registro" starts: the PERSON's own country, never the company's (personRegister.ts).
+  const registerDefault = personRegisterDefault(record.person.country);
   const locale = await getLocale();
   const activePill = resolveTimelinePillKey(rawActivityType);
   // "Tareas" (contact-record.html:104) isn't a real `TimelinePillKey` — see
@@ -519,6 +522,7 @@ export default async function ContactRecordPage({ params, searchParams }: Contac
           jobTitleRoleGroupHint={jobTitleRoleGroupHint}
           lusha={lusha}
           messageLabels={messageLabels}
+          registerDefault={registerDefault}
           locale={locale}
           initialAction={openAction ?? threadReply.fallbackAction}
           upcomingMeeting={recordMeetings[0] ?? null}
@@ -582,6 +586,7 @@ export default async function ContactRecordPage({ params, searchParams }: Contac
                     inlineConversations={inlineConversations}
                     openThreadId={threadReply.openThreadId}
                     messageLabels={messageLabels}
+                    registerDefault={registerDefault}
                     locale={locale}
                     mergeInfo={
                       record.merge.unifiedFromCount > 1

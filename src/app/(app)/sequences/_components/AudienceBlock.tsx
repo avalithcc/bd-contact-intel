@@ -2,8 +2,11 @@ import { Fragment } from "react";
 import Link from "next/link";
 import { DropdownMenu } from "@/components/DropdownMenu";
 import { ChevronDownIcon, WarningIcon } from "@/components/icons";
-import { fixMenuItems, formatColleagueBreakdown, holdKind, languagePick, memberLanguage, preferredStamp } from "@/lib/sequences/audienceCard";
+import { fixMenuItems, formatColleagueBreakdown, holdKind, languagePick, memberLanguage, memberRegister, preferredStamp, registerClick, showsRegisterControl } from "@/lib/sequences/audienceCard";
 import type { AudienceLanguage } from "@/lib/sequences/complianceAudience";
+import { resolveCountry } from "@/lib/sequences/countryNames";
+import { VOSEO_ISO } from "@/lib/sequences/spanishRegister";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 import type { MemberAudience } from "@/lib/sequences/audienceView";
 import { countryNameEs, flagEmoji } from "@/lib/sequences/countryDisplay";
 import type { DetailMember } from "@/lib/sequences/detailQueries";
@@ -75,6 +78,29 @@ function LanguageSegmented({ m, name, current, lockTitle, onAction, l }: { m: De
   );
 }
 
+/**
+ * The register control of the card, a second `segmented` right after the language one (approved mockup registro-voseo.html, states 1-4).
+ * Same contract as LanguageSegmented: a click sets THIS member's choice, or clears it when the click names what the system resolves anyway
+ * (registerPick, through registerClick); a click on what is already in force does nothing; it never regenerates; disabled for a read-only
+ * viewer. The CALLER decides whether it exists: for an English draft it is absent, not disabled (showsRegisterControl).
+ */
+function RegisterSegmented({ m, name, current, lockTitle, onAction, l }: { m: DetailMember; name: string; current: SpanishRegister; lockTitle?: string; onAction?: OnAction; l: SequenceLabels }) {
+  const t = l.audience;
+  const options: [SpanishRegister, string][] = [["neutral", t.registerNeutralOption], ["voseo", t.registerVoseoOption]];
+  return (
+    <span className="segmented" role="group" aria-label={`${t.registerGroupAria}: ${name}`}>
+      {options.map(([register, label]) => (
+        <button key={register} type="button" className={register === current ? "on" : undefined} aria-pressed={register === current} disabled={!onAction || lockTitle !== undefined} title={lockTitle}
+          onClick={() => {
+            const pick = registerClick(m, register);
+            if (pick.kind === "set") void onAction?.({ type: "setRegister", memberId: m.memberId, register: pick.register });
+            else if (pick.kind === "reset") void onAction?.({ type: "resetRegister", memberId: m.memberId });
+          }}>{label}</button>
+      ))}
+    </span>
+  );
+}
+
 /** Language and legal address the draft will use, and WHY: the same chain as the draft itself (audienceView.ts). */
 export function AudienceBlock({ m, name, l, onAction, lockTitle }: { m: DetailMember; name: string; l: SequenceLabels; onAction?: OnAction; lockTitle?: string }) {
   const a = m.audience;
@@ -106,6 +132,20 @@ export function AudienceBlock({ m, name, l, onAction, lockTitle }: { m: DetailMe
   const word = (lang: string) => (lang === "es" ? t.langEs : t.langEn);
   const lc = l.languageChoice;
   const why = <AudienceWhy m={m} name={name} l={l} />;
+  // The register exists only for a Spanish draft (state 5 of the mockup): `register` is null for English and the control, badge and sentence all vanish.
+  const register = showsRegisterControl(m) ? memberRegister(m) : null;
+  const registerChoice = m.registerChoice ?? null;
+  const registerWord = (r: SpanishRegister) => (r === "voseo" ? t.registerVoseoOption : t.registerNeutralOption);
+  // Why the register is what it is. The company is named only when it was NOT used and differs (state 2): a filed country that is also
+  // Argentina has nothing to explain.
+  const filedCompanyCountry = m.companyCountry?.trim() || null;
+  const registerWhy = register && (
+    register.source === "chosen"
+      ? fillStrong(t.registerChosenBy, { by: registerChoice?.byName ?? "?", when: registerChoice?.at ? stampLabel(registerChoice.at) : "", resolved: registerWord(register.baseline) }, ["by", "resolved"])
+      : register.register === "voseo"
+        ? <>{fillStrong(t.registerWhyVoseo, { form: t.registerFormVoseo }, ["form"])}{company.trim() && filedCompanyCountry && resolveCountry(filedCompanyCountry) !== VOSEO_ISO && <><br />{fill(t.registerCompanyNotLooked, { company, filed: filedCompanyCountry })}</>}</>
+        : fillStrong(a.reason === "company_country" ? t.registerWhyCompanyCountry : t.registerWhyNeutral, { form: t.registerFormNeutral }, ["form"])
+  );
   // The language reason and the address reason are independent: with a preference deciding, the reason names who set it and what
   // the system would have resolved without it, and the address keeps its own line (addressNote) with its own reason.
   // No "cargado por" when there is no history row to quote, and no "sin esa preferencia" when the audience would have said the same.
@@ -119,6 +159,9 @@ export function AudienceBlock({ m, name, l, onAction, lockTitle }: { m: DetailMe
         {choice && <span className="badge badge-info">{lc.chosenBadge}</span>}
         {choice && onAction && <button type="button" className="btn btn-ghost btn-sm" disabled={lockTitle !== undefined} title={lockTitle} onClick={() => void onAction({ type: "resetLanguage", memberId: m.memberId })}>{fill(lc.menuReset, { resolved: word(baseline) })}</button>}
         {source === "preferred" && <span className="badge badge-info">{lc.badgePreferred}</span>}
+        {register && <RegisterSegmented m={m} name={name} current={register.register} lockTitle={lockTitle} onAction={onAction} l={l} />}
+        {register && registerChoice && <span className="badge badge-info">{t.registerChosenBadge}</span>}
+        {register && registerChoice && onAction && <button type="button" className="btn btn-ghost btn-sm" disabled={lockTitle !== undefined} title={lockTitle} onClick={() => void onAction({ type: "resetRegister", memberId: m.memberId })}>{fill(t.registerReset, { resolved: registerWord(register.baseline) })}</button>}
         <span className="meta">·</span>
         {/* Labelled because unlabelled it reads as a fact about the CONTACT. The owner, who commissioned this screen,
             saw "Chile ... Miami" and asked whether Miami was where she lives. It is ours: the postal address CAN-SPAM
@@ -127,7 +170,7 @@ export function AudienceBlock({ m, name, l, onAction, lockTitle }: { m: DetailMe
         <span className="meta">{lc.addressLabel}:</span>
         <strong title={lc.addressCardTitle}>{a.audience.address === "mdp" ? t.addrMdp : t.addrMiami}</strong>
       </div>
-      <div className="meta">↳ {choice ? <>{lc.chosenBy} <strong>{choice.byName ?? "?"}</strong> {fill(lc.chosenOn, { when: choice.at ? stampLabel(choice.at) : "", resolved: word(baseline) })}<br />{lc.addressNote} {why}</> : preferredNote || why}</div>
+      <div className="meta">↳ {choice ? <>{lc.chosenBy} <strong>{choice.byName ?? "?"}</strong> {fill(lc.chosenOn, { when: choice.at ? stampLabel(choice.at) : "", resolved: word(baseline) })}<br />{lc.addressNote} {why}</> : preferredNote || why}{registerWhy && <><br />{registerWhy}</>}</div>
       {company.trim() && a.colleaguesDisagree && a.reason === "company_country" && (
         <div className="alert alert-warn" style={{ padding: "var(--space-sm) var(--space-md)" }}>
           <div>{fill(t.companyDespiteSplit, { company, filed: a.evidence ?? "", breakdown: formatColleagueBreakdown(a.colleagueCountries, t.rosterListAnd) })}</div>

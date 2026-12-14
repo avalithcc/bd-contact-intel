@@ -10,7 +10,7 @@ import { runGenerateOutreachMessage, type GenerateOutreachMessageResult } from "
 import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { Locale } from "@/lib/i18n/locales";
 import { isMessageLanguage, type MessageLanguage } from "@/lib/outreach/messageLanguage";
-import { readPayrollConversionOffer } from "@/lib/outreach/personMessageForm";
+import { readPayrollConversionOffer, readRegisterChoice } from "@/lib/outreach/personMessageForm";
 
 export type { GenerateOutreachMessageResult };
 
@@ -81,6 +81,8 @@ export async function generateOutreachMessage(
       // generation lives on the record page and the bulk action instead.
       channel: "linkedin",
       mayOfferPayrollConversion: readPayrollConversionOffer(formData),
+      // The legacy contact table has no country, so with no valid form value the register stays neutral.
+      register: readRegisterChoice(formData) ?? undefined,
     },
     history.length,
   );

@@ -71,6 +71,7 @@ export interface AboutPaneProps {
   // Lusha reveal control state (null outside production) — see PropertyList.
   lusha: LushaView | null;
   messageLabels: GenerateMessageLabels;
+  registerDefault: QuickActionsProps["registerDefault"];
   locale: Locale;
   // Board drag/keyboard-menu handoff (task 10.5, 14.1), plus the follow-up
   // queue's deep-link quick actions: opens the matching quick-action
@@ -123,6 +124,7 @@ export function AboutPane({
   jobTitleRoleGroupHint,
   lusha,
   messageLabels,
+  registerDefault,
   locale,
   initialAction,
   upcomingMeeting,
@@ -166,6 +168,7 @@ export function AboutPane({
         labels={l}
         email={email}
         messageLabels={messageLabels}
+        registerDefault={registerDefault}
         locale={locale}
         initialAction={initialAction}
         assigneeOptions={assigneeOptions}

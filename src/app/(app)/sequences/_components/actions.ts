@@ -1,4 +1,5 @@
 import type { AudienceLanguage } from "@/lib/sequences/complianceAudience";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 import type { CardActionId } from "@/lib/sequences/memberCard";
 import type { SendChoice } from "@/lib/sequences/sendMoment";
 
@@ -19,6 +20,9 @@ export type DetailAction =
   | { type: "setPersonCountry"; memberId: string; personId: string; country: string }
   /** The segmented language control: record this language as the member's choice (no dialog, nothing is regenerated). */
   | { type: "setLanguage"; memberId: string; language: AudienceLanguage }
+  /** The segmented register control: record this register as the member's choice, or clear it ("resetRegister"). Nothing is regenerated. */
+  | { type: "setRegister"; memberId: string; register: SpanishRegister }
+  | { type: "resetRegister"; memberId: string }
   /** "Mantener en {idioma}" on a draft in another language: record the draft's own language as this member's one-off choice. Generates nothing. */
   | { type: "keepLanguage"; memberId: string }
   /** Only asks to start: the confirmation is `OptOutDialog`, which states the scope before anything is recorded. */

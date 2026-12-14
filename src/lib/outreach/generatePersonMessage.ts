@@ -20,6 +20,7 @@ import { DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
 import { parsePersonMessageForm, type PersonMessageRequest } from "@/lib/outreach/personMessageForm";
 import type { PostingTextSource } from "@/lib/outreach/personNotes";
 import { loadPersonNotesLive } from "@/lib/outreach/personNotesDb";
+import { personRegisterDefault } from "@/lib/outreach/personRegister";
 
 export type { GenerateOutreachMessageResult };
 
@@ -35,6 +36,7 @@ export async function generatePersonOutreachMessage(
 /**
  * The bulk entry point. It takes no form and no offer flag, and passes `mayOfferPayrollConversion: false` itself, so bulk generation
  * cannot be switched into a commercial commitment by editing a caller: the offer is a one-message decision made in a dialog.
+ * It carries no register either: `generateForRequest` resolves one from the person's own country when the request has none.
  */
 export async function generateBulkPersonOutreachMessage(
   personId: string,
@@ -94,6 +96,8 @@ async function generateForRequest(
     language: messageLanguage,
     channel,
     mayOfferPayrollConversion,
+    // The dialog's choice when it sent one; otherwise (bulk, a malformed form) the person's OWN country decides. Never the company's.
+    register: request.register ?? personRegisterDefault(row.country),
   });
   // The signature is appended after generation on the one-off send path too (composeEmailBody), email only.
   // History is read HERE, not in buildPersonMessageInput (which has no DB access and never touches message content,

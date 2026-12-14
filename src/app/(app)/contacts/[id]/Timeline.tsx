@@ -80,6 +80,7 @@ import { getTimelinePillEntriesAction, sendThreadReplyAction } from "../actions"
 import { contactActionErrorHref } from "../actionErrors";
 import { generatePersonOutreachMessageAction } from "../messageActions";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 import type { Locale } from "@/lib/i18n/locales";
 import { ReplyDialog, type ReplyDialogError } from "./ReplyDialog";
 import type { ReplyView } from "@/lib/gmail/replyThread";
@@ -200,6 +201,7 @@ export interface TimelineProps {
   openThreadId?: string | null;
   /** Labels and locale for "Redactar con IA" inside the reply dialog. */
   messageLabels: GenerateMessageLabels;
+  registerDefault: SpanishRegister;
   locale: Locale;
   // "Unificado a partir de N registros" system card (mockup-port r08;
   // contact-record.html:135-138). `null`/`unifiedFromCount <= 1` when this
@@ -440,6 +442,7 @@ export function Timeline({
   inlineConversations,
   openThreadId,
   messageLabels,
+  registerDefault,
   locale,
   mergeInfo,
   statusMovedByActivityId,
@@ -1634,6 +1637,8 @@ export function Timeline({
           generate={{
             labels: messageLabels,
             boundAction: generatePersonOutreachMessageAction.bind(null, personId, locale),
+            registerDefault,
+            personName,
           }}
           onSubmit={(body, attachments) => submitReply(replyingThreadId, body, attachments)}
         />

@@ -31,6 +31,8 @@ import {
   keepDraftLanguage,
   savePreferredDraftLanguage,
   clearDraftLanguage,
+  chooseDraftRegister,
+  clearDraftRegister,
   setMemberPayrollOffer,
   generateMemberDraft,
   loadReviewSignals,
@@ -326,6 +328,8 @@ export function SequenceDetailScreen({ detail, labels: l, sendLabels, now, viewe
         return guarded(() => updateContactPropertyAction(a.personId, "country", a.country)).then((r) => { if (!r?.ok) return false; router.refresh(); return true; });
       case "setLanguage": return void guarded(() => chooseDraftLanguage(a.memberId, a.language)).then((r) => { if (!r) return; if (!r.ok) fail(l.languageChoice.saveFailed); router.refresh(); });
       case "resetLanguage": return void guarded(() => clearDraftLanguage(a.memberId)).then((r) => { if (!r) return; if (r.ok) showToast(l.languageChoice.toastReset, "success"); else fail(); router.refresh(); });
+      case "setRegister": return void guarded(() => chooseDraftRegister(a.memberId, a.register)).then((r) => { if (!r) return; if (!r.ok) fail(l.languageChoice.registerSaveFailed); router.refresh(); });
+      case "resetRegister": return void guarded(() => clearDraftRegister(a.memberId)).then((r) => { if (!r) return; if (r.ok) showToast(l.languageChoice.registerToastReset, "success"); else fail(); router.refresh(); });
       case "approveWith": return approveWith([a.memberId], a.when, false);
       case "reschedule": return reschedule(a.memberId, a.when);
       case "sendNow": return void reschedule(a.memberId, { kind: "now" });
