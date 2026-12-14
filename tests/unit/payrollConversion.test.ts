@@ -173,17 +173,17 @@ test("with the flag on, a body that states a period is regenerated and the retry
 
 test("with the flag on, a body that keeps stating a period is refused, not returned", async () => {
   const r = await runGenerateOutreachMessage(input, 0, fake([WITH_PERIOD]));
-  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated" });
+  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated", timeframes: ["seis meses"] });
 });
 
 test("with the flag on, a period in the SUBJECT is refused too, since no subject rule precludes it", async () => {
   const r = await runGenerateOutreachMessage(input, 0, fake([reply("Hola, después de unos meses pasan a tu nómina.", "Avalith <-> Affirm: Planilla en 6 meses")]));
-  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated" });
+  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated", timeframes: ["6 meses"] });
 });
 
 test("with the flag on, the check is language-independent: an English body is refused as well", async () => {
   const r = await runGenerateOutreachMessage({ ...input, language: "en" } as typeof input, 0, fake([reply("Hi, after 6 months they join your payroll.")]));
-  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated" });
+  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated", timeframes: ["6 months"] });
 });
 
 test("with the flag off, a stated period in the body is not checked and costs no retry", async () => {
@@ -214,7 +214,7 @@ const dm = { ...CASES["linkedin-es-cold"], mayOfferPayrollConversion: true } as 
 test("a LinkedIn DM that states a period for the payroll move is refused with the flag on, never returned ok", async () => {
   const calls: Call[] = [];
   const r = await runGenerateOutreachMessage(dm, 0, fake(["Hola Ana, a los 6 meses pasan a tu nómina. ¿Hablamos?"], calls));
-  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated" });
+  assert.deepEqual(r, { ok: false, errorKey: "timeframeStated", timeframes: ["6 meses"] });
   assert.equal(calls.length, 1, "the DM path has no retry loop: refusal is immediate and costs no second paid call");
 });
 

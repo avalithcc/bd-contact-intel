@@ -12,6 +12,7 @@ import { DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
 import { DEFAULT_MESSAGE_LANGUAGE, type MessageLanguage } from "@/lib/outreach/messageLanguage";
 import { BusyButton } from "@/components/forms/BusyButton";
 import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
+import { generateErrorText } from "@/lib/outreach/generateErrorText";
 
 /**
  * "Generar mensaje" dialog (mockups/contact-record.html #generate): Canal +
@@ -178,7 +179,7 @@ export function GenerateMessageDialog({
         </div>
 
         {state && !state.ok && (
-          <p className="text-danger generate-message-error">{l.generateMessageErrors[state.errorKey]}</p>
+          <p className="text-danger generate-message-error">{generateErrorText(l.generateMessageErrors, state)}</p>
         )}
       </form>
     </Dialog>

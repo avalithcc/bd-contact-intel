@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useToast } from "@/components/ToastProvider";
 import type { ApproveResult } from "@/lib/sequences/approvalQueries";
-import { parseBannedVocabularyReason } from "@/lib/sequences/approvalChecks";
+import { parseBannedVocabularyReason, parseTimeframeStatedReason } from "@/lib/sequences/approvalChecks";
 import type { SequenceDetail } from "@/lib/sequences/detailQueries";
 import { approveStep, cardStep, gateRows, mismatchedNames, prunedSelection, readyMemberIds, refusalKey, reminderGateRows, runReviewIntent, selectionStep, summarizeRefusals } from "@/lib/sequences/detailFlow";
 import type { SkippedEdit } from "@/lib/sequences/draftCompose";
@@ -124,6 +124,8 @@ export function SequenceDetailScreen({ detail, labels: l, sendLabels, now, viewe
   const reasonText = (reason: string) => {
     const bannedTerms = parseBannedVocabularyReason(reason);
     if (bannedTerms !== null) return fill(l.reviewErrors.banned_vocabulary, { term: bannedTerms });
+    const periods = parseTimeframeStatedReason(reason);
+    if (periods !== null) return fill(l.reviewErrors.timeframe_stated, { period: periods });
     return (l.reviewErrors as Record<string, string>)[reason] ?? l.reviewErrors.failed;
   };
 

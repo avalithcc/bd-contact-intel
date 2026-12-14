@@ -1,6 +1,7 @@
 /** Content checks that run at approval time. Pure. */
 import { bannedTermsInBody } from "@/lib/outreach/subjectRules";
 import { ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
+import { timeframeClaimsInBody } from "@/lib/outreach/payrollConversionRule";
 import { splitFooter } from "./complianceFooter";
 import type { ComplianceConfig } from "./config";
 
@@ -58,4 +59,31 @@ export function checkBodyAddressForm(body: string, language: string | null, conf
   const message = splitFooter(body, config)?.message ?? body;
   const markers = ustedMarkersInBody(message);
   return markers.length ? { ok: false, reason: "usted_address_form", markers } : { ok: true };
+}
+
+/** The refusal for a stored draft that states a period for the payroll offer; the reason carries the fragments after the colon, like banned_vocabulary. */
+export const TIMEFRAME_STATED_KEY = "timeframe_stated";
+export type TimeframeStatedReason = `${typeof TIMEFRAME_STATED_KEY}:${string}`;
+export const timeframeStatedReason = (fragments: readonly string[]): TimeframeStatedReason => `${TIMEFRAME_STATED_KEY}:${fragments.join(", ")}`;
+/** The fragments named in a reason built by timeframeStatedReason; null for any other reason. */
+export const parseTimeframeStatedReason = (reason: string): string | null => (reason.startsWith(`${TIMEFRAME_STATED_KEY}:`) ? reason.slice(TIMEFRAME_STATED_KEY.length + 1) : null);
+
+export type TimeframeCheck = { ok: true } | { ok: false; reason: TimeframeStatedReason; fragments: string[] };
+
+/**
+ * A stated period next to a payroll cue (payrollConversionRule.ts), judged on the STORED text. Generation already refuses what the model
+ * writes; this is the net for what it never saw: a BD can edit a draft after generation and an edit is otherwise unchecked.
+ *
+ * Deliberately NOT gated on the offer having been enabled. If the offer was off, the body should not be talking about moving people onto
+ * payroll at all, so a period near that cue is wrong either way, and reading the text alone keeps this independent of the stored flag.
+ * It REFUSES, like banned_vocabulary and usted_address_form beside it: a content defect the BD fixes through the ordinary edit, and a
+ * surfaced-only warning would let the commitment ship (the offer is a commercial promise, and nothing after approval reads the text).
+ *
+ * The subject is read as generation reads it; the footer is cut with the same splitter as the checks above. The fragments are accent-stripped
+ * and lowercased (timeframeClaimsInBody), which is fine for naming the period back to the BD.
+ */
+export function checkTimeframeStated(subject: string, body: string, config: ComplianceConfig): TimeframeCheck {
+  const message = splitFooter(body, config)?.message ?? body;
+  const fragments = [...timeframeClaimsInBody(subject), ...timeframeClaimsInBody(message)];
+  return fragments.length ? { ok: false, reason: timeframeStatedReason(fragments), fragments } : { ok: true };
 }

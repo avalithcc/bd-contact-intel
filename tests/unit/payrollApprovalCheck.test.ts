@@ -1,0 +1,93 @@
+/**
+ * The approval-time half of the payroll-offer period rule. Generation refuses what the MODEL wrote (generateMessage.ts); approval refuses
+ * what is STORED, which a BD can have edited since and which the generator never saw. Both read the one rule, timeframeClaimsInBody.
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { timeframeClaimsInBody } from "@/lib/outreach/payrollConversionRule";
+import { checkTimeframeStated, parseTimeframeStatedReason, timeframeStatedReason } from "@/lib/sequences/approvalChecks";
+import { appendFooter } from "@/lib/sequences/complianceFooter";
+import { COMPLIANCE_CONFIG } from "@/lib/sequences/config";
+import { en } from "@/lib/i18n/dictionaries/en";
+import { es } from "@/lib/i18n/dictionaries/es";
+
+const URL = `https://crm.example.test/api/unsubscribe?t=${"a".repeat(43)}`;
+const footed = (message: string) => {
+  const r = appendFooter(message, COMPLIANCE_CONFIG, "mdp", "es", URL);
+  assert.equal(r.status, "ok");
+  return r.status === "ok" ? r.body : "";
+};
+const STATED = "Hola Ana, a los seis meses pasan a tu nómina sin costo.";
+const OPEN = "Hola Ana, después de unos meses pasan a tu nómina sin costo.";
+
+describe("checkTimeframeStated", () => {
+  it("refuses a stored body that states a period near the payroll cue and names the fragment", () => {
+    const r = checkTimeframeStated("Perfiles senior", footed(STATED), COMPLIANCE_CONFIG);
+    assert.equal(r.ok, false);
+    if (!r.ok) {
+      assert.deepEqual(r.fragments, ["seis meses"]);
+      assert.equal(parseTimeframeStatedReason(r.reason), "seis meses");
+    }
+  });
+
+  it("is the SAME rule generation applies: whatever timeframeClaimsInBody flags, approval refuses, with the same fragments", () => {
+    for (const text of [STATED, "In 6 months they join your payroll.", "A los TRES meses pasan a tu nómina; luego, in 6 months they join your payroll."]) {
+      const r = checkTimeframeStated("Asunto", footed(text), COMPLIANCE_CONFIG);
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.deepEqual(r.fragments, timeframeClaimsInBody(text));
+    }
+  });
+
+  it("does not need the offer to have been enabled: it reads the text alone", () => {
+    assert.equal(checkTimeframeStated.length, 3, "no flag parameter: subject, body, config");
+  });
+
+  it("passes a body that keeps the period open and one with a period nowhere near a payroll cue", () => {
+    assert.deepEqual(checkTimeframeStated("Asunto", footed(OPEN), COMPLIANCE_CONFIG), { ok: true });
+    assert.deepEqual(checkTimeframeStated("Asunto", footed("Hola Ana, tenemos 10 años de experiencia en fintech."), COMPLIANCE_CONFIG), { ok: true });
+  });
+
+  it("checks the subject too, as generation does", () => {
+    const r = checkTimeframeStated("Nómina propia a los 6 meses", footed("Hola Ana."), COMPLIANCE_CONFIG);
+    assert.equal(r.ok, false);
+  });
+
+  it("does not read the compliance footer", () => {
+    const body = footed("Hola Ana, un gusto saludarte.");
+    assert.deepEqual(checkTimeframeStated("Asunto", body, COMPLIANCE_CONFIG), { ok: true });
+  });
+
+  it("builds and parses its reason through one pair", () => {
+    assert.equal(parseTimeframeStatedReason(timeframeStatedReason(["6 months", "seis meses"])), "6 months, seis meses");
+    assert.equal(parseTimeframeStatedReason("banned_vocabulary:x"), null);
+  });
+});
+
+describe("the refusal reaches the BD", () => {
+  it("has internal-register copy in both dictionaries that names the period, so it never renders as the generic failure", () => {
+    for (const dict of [es, en]) {
+      const text = (dict.sequences.reviewErrors as Record<string, string>).timeframe_stated;
+      assert.ok(text && text.includes("{period}"), "the copy has the period slot");
+      assert.notEqual(text, dict.sequences.reviewErrors.failed);
+    }
+    assert.match(es.sequences.reviewErrors.timeframe_stated, /reescribí/);
+  });
+
+  it("is wired where approval decides and where the screen words the reason", () => {
+    const approval = readFileSync("src/lib/sequences/approvalQueries.ts", "utf8");
+    assert.match(approval, /checkTimeframeStated\(d\.subject, d\.body, COMPLIANCE_CONFIG\)/);
+    assert.match(approval, /timeframe_stated|timeframeStatedReason|timeframeCheck/);
+    assert.match(readFileSync("src/app/(app)/sequences/[id]/SequenceDetailScreen.tsx", "utf8"), /parseTimeframeStatedReason\(reason\)/);
+  });
+});
+
+describe("nothing but a person enables the offer", () => {
+  it("only the setter in draftQueries writes the member's decision", () => {
+    const writers = (readFileSync("src/lib/sequences/draftQueries.ts", "utf8").match(/offerPayrollConversion: (?!null)/g) ?? []).length;
+    assert.ok(writers >= 1);
+    for (const f of ["releaseQueries.ts", "approvalQueries.ts", "seedQueries.ts"]) {
+      assert.doesNotMatch(readFileSync(`src/lib/sequences/${f}`, "utf8"), /offerPayrollConversion/, f);
+    }
+  });
+});

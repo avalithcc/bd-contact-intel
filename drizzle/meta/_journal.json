@@ -533,6 +533,13 @@
       "when": 1796235417373,
       "tag": "0075_job_posting_description",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797272940306,
+      "tag": "0076_sequence_payroll_conversion_offer",
+      "breakpoints": true
     }
   ]
 }

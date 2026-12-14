@@ -1904,6 +1904,12 @@ export const sequenceMember = pgTable(
     draftLanguage: text("draft_language"),
     draftLanguageByBdId: uuid("draft_language_by_bd_id").references(() => bd.id),
     draftLanguageAt: timestamp("draft_language_at", { withTimezone: true }),
+    // A person's decision to let this member's drafts offer the move to the client's payroll (payrollConversionRule.ts), with who and when.
+    // NULL = never decided, which resolves to OFF. Written one member at a time and never by a job; the step 2 reminder does not read it
+    // (it inherits from the step 1 draft, payrollOffer.ts). The three are written and cleared together.
+    offerPayrollConversion: boolean("offer_payroll_conversion"),
+    offerPayrollConversionByBdId: uuid("offer_payroll_conversion_by_bd_id").references(() => bd.id),
+    offerPayrollConversionAt: timestamp("offer_payroll_conversion_at", { withTimezone: true }),
     holdReason: text("hold_reason"),
     holdAt: timestamp("hold_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1949,6 +1955,12 @@ export const sequenceDraft = pgTable(
     // The language this draft was composed in ("es" | "en"), written at generation. NULL = unknown (every row stored before the column):
     // never flagged as a wrong-language draft (languageMismatch.ts), and the step 2 reminder is pinned to step 1's.
     language: text("language"),
+    // Whether this draft was generated with the payroll offer enabled, and the BD who enabled it and when (copied from the member for step 1,
+    // from the step 1 draft for the reminder). Written with the draft on insert and on regenerate, so the trail outlives the member's own flag.
+    // false for every row stored before the column and for every draft written without the offer.
+    offerPayrollConversion: boolean("offer_payroll_conversion").notNull().default(false),
+    offerPayrollConversionByBdId: uuid("offer_payroll_conversion_by_bd_id").references(() => bd.id),
+    offerPayrollConversionAt: timestamp("offer_payroll_conversion_at", { withTimezone: true }),
   },
   (t) => ({
     memberStepUnique: unique("sequence_draft_member_step_unique").on(t.sequenceMemberId, t.step),

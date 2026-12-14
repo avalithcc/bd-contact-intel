@@ -19,6 +19,7 @@ import { parseContactSort } from "@/lib/contacts/sort";
 import type { Locale } from "@/lib/i18n/locales";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
 import type { BulkActionsLabels } from "@/lib/contacts/labels";
+import { generateErrorText } from "@/lib/outreach/generateErrorText";
 
 export interface BulkGenerateMessagesButtonProps {
   formRef: React.RefObject<HTMLFormElement | null>;
@@ -128,7 +129,7 @@ export function BulkGenerateMessagesButton({
                 </button>
               </>
             ) : (
-              <p className="text-danger">{m.generateMessageErrors[result.errorKey]}</p>
+              <p className="text-danger">{generateErrorText(m.generateMessageErrors, result)}</p>
             )}
           </div>
         ))}

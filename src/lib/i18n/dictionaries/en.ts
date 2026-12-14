@@ -507,7 +507,7 @@ export const en = {
       generationFailed: "Couldn't generate a message right now. Try again in a moment.",
       invalidModelOutput: "The generated draft came back in an unexpected format. Try again in a moment.",
       bannedVocabulary: "The draft kept using vendor vocabulary we do not allow after several attempts, so it was discarded. Try again.",
-      timeframeStated: "The draft kept stating a concrete period for the payroll offer, which must stay open, so it was discarded. Try again.",
+      timeframeStated: "The draft kept stating a concrete period for the payroll offer ({period}), which must stay open, so it was discarded. Try again.",
       runOutOfTime: "Not generated: the run ran out of time. Select only these contacts by hand and generate again. Using the filter again starts from the same first contacts.",
     },
     // Shown above the generated message when prior LinkedIn history was fed
@@ -4282,6 +4282,7 @@ export const en = {
       missing_footer: "The draft is missing the unsubscribe footer for this contact's region. Regenerate the draft to restore it before approving.",
       reply_prefix_subject: "A first email cannot start with \"Re:\" or \"Fwd:\" because it pretends to continue a conversation that never happened. Rewrite the subject.",
       banned_vocabulary: "The email body uses vocabulary we do not allow: {term}. Remove or rewrite it before approving.",
+      timeframe_stated: "The email states a concrete period for the move to payroll ({period}). That period must stay open: rewrite that part before approving (for example, \"after some months\").",
       usted_address_form: "The body addresses the contact as \"usted\" (\"usted\", \"suyo\" or \"suya\") while our Spanish emails use \"tú\". Change that part before approving.",
       invalid_time: "That date or time is not valid.",
       past: "That time has already passed.",

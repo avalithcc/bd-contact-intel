@@ -5,6 +5,7 @@ import type { GenerateOutreachMessageResult } from "./actions";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
 import { BusyButton } from "@/components/forms/BusyButton";
 import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
+import { generateErrorText } from "@/lib/outreach/generateErrorText";
 
 /**
  * "Generate message" control for one contact — calls a server action bound
@@ -160,7 +161,7 @@ export function GenerateMessageButton({
 
       {state && !state.ok && (
         <p className="text-danger generate-message-error">
-          {labels.generateMessageErrors[state.errorKey]}
+          {generateErrorText(labels.generateMessageErrors, state)}
         </p>
       )}
     </div>

@@ -22,8 +22,10 @@ import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { BuildOutreachMessagePromptInput, OutreachPurpose } from "@/lib/outreach/messagePrompt";
 import { extractOutreachSignals, type OutreachSignal } from "@/lib/outreach/messageSignals";
 import { buildPersonMessageInput, type BuildPersonMessageInputArgs } from "@/lib/outreach/personMessageInput";
+import { NO_PAYROLL_OFFER, resolvePayrollOffer, type PayrollOfferFacts } from "@/lib/sequences/payrollOffer";
 
-export type SequenceDraftInputArgs = Omit<BuildPersonMessageInputArgs, "language" | "channel">;
+// `mayOfferPayrollConversion` is omitted for the same reason as `language`: it is resolved here from recorded facts (payrollOffer.ts), never passed in.
+export type SequenceDraftInputArgs = Omit<BuildPersonMessageInputArgs, "language" | "channel" | "mayOfferPayrollConversion">;
 
 /**
  * The address and language a draft is composed with. The address is ALWAYS the audience's; the language comes from
@@ -42,6 +44,8 @@ export function resolveDraftCompliance(
  * Null when the contact has no audience: the caller must hold the member instead of generating. `purpose` picks
  * the first email or the step 2 reminder; it never touches the language. `overrides` are the recorded human statements about
  * the language (the member's one-off choice and the contact's preferred language), never a per-call preference.
+ * `payrollOffer` is the stored record of the payroll-conversion decision (member and step 1 draft); the builder resolves it for `purpose`,
+ * so a reminder inherits step 1's and nothing can switch the offer on by passing a boolean. Default: never decided, which is OFF.
  */
 export function buildSequenceDraftInput(
   args: SequenceDraftInputArgs,
@@ -49,12 +53,14 @@ export function buildSequenceDraftInput(
   purpose: OutreachPurpose = "first",
   overrides: DraftLanguageOverrides = {},
   signatureFollows = false,
+  payrollOffer: PayrollOfferFacts = NO_PAYROLL_OFFER,
 ): BuildOutreachMessagePromptInput | null {
   const compliance = resolveDraftCompliance(audience, overrides);
   if (!compliance) return null;
   const { language } = compliance;
   // Spread first so a stray `language`/`channel` on the args can never win; `signatureFollows` is set after the spread for the same reason.
-  return { ...buildPersonMessageInput({ ...args, language, channel: "email" }), purpose, signatureFollows };
+  const mayOfferPayrollConversion = resolvePayrollOffer(purpose, payrollOffer).enabled;
+  return { ...buildPersonMessageInput({ ...args, language, channel: "email", mayOfferPayrollConversion }), purpose, signatureFollows };
 }
 
 /** The "Señales usadas" chips, derived from the SAME input the generator gets and never from model output. */

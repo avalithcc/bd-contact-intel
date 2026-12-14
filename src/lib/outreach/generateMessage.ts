@@ -83,6 +83,9 @@ export type GenerateOutreachMessageResult =
   | {
       ok: false;
       errorKey: GenerateOutreachErrorKey;
+      // Only with `timeframeStated`: the periods that were refused, as timeframeClaimsInBody returns them (accent-stripped and lowercased,
+      // which is enough to name them back to the BD; mapping to the original text would be a guess), so the surface can quote them.
+      timeframes?: string[];
     };
 
 export type GenerateOutreachErrorKey = "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "timeframeStated" | "runOutOfTime";
@@ -125,7 +128,7 @@ export function subjectRuleOptions(input: BuildOutreachMessagePromptInput): { se
 async function retryUntilRulesPass(
   first: ParsedEmailMessage,
   ctx: { system: string; prompt: string; input: BuildOutreachMessagePromptInput; generate: typeof generateText },
-): Promise<{ accepted: ParsedEmailMessage } | { refusal: "bannedVocabulary" | "timeframeStated" }> {
+): Promise<{ accepted: ParsedEmailMessage } | { refusal: "bannedVocabulary" } | { refusal: "timeframeStated"; timeframes: string[] }> {
   const subjectOpts = subjectRuleOptions(ctx.input);
   // Both spellings: the posting company's display name and the contact's own can differ, and the body may use either.
   const bodyCompanyNames = [subjectOpts.companyName, ctx.input.contact.companyName];
@@ -181,7 +184,7 @@ async function retryUntilRulesPass(
   const remainingTimeframes = statedTimeframes(current, ctx.input);
   if (remainingTimeframes.length > 0) {
     console.error(`[outreach] draft still states a timeframe for the payroll offer after ${SUBJECT_RETRY_ATTEMPTS} retries, draft discarded: ${JSON.stringify(remainingTimeframes)}`);
-    return { refusal: "timeframeStated" };
+    return { refusal: "timeframeStated", timeframes: remainingTimeframes };
   }
   // A persistent usted is LOGGED AND KEPT, where persistent banned vocabulary is discarded, and the difference is
   // deliberate. On the automatic path, discarding the draft makes the consumer record a refusal - and `recordOutcome`
@@ -371,7 +374,7 @@ export async function runGenerateOutreachMessage(
       // The subject rule is checked, not merely requested. See subjectRules.ts for why: it was stated in the prompt for
       // weeks while 10 of the last 25 live subjects broke it. A violation costs a retry that NAMES what was broken.
       const outcome = await retryUntilRulesPass(parsed, { system, prompt, input, generate });
-      if ("refusal" in outcome) return { ok: false, errorKey: outcome.refusal };
+      if ("refusal" in outcome) return outcome.refusal === "timeframeStated" ? { ok: false, errorKey: "timeframeStated", timeframes: outcome.timeframes } : { ok: false, errorKey: outcome.refusal };
       const { accepted } = outcome;
       return {
         ok: true,
@@ -397,11 +400,10 @@ export async function runGenerateOutreachMessage(
     // of the cleaning above (mark stripping, trim, cap), which would drift from this one. A DM is a click-driven,
     // single-message action ("Try again" is the answer the refusal copy gives), so the cost of refusing is one more
     // click; the cost of the alternative was a second pipeline to keep in step. A DM that states a period is never ok:true.
-    // Not yet covered: approval does not re-check this and the draft does not record the offer was on (see the Sequences slice).
     const dmTimeframes = input.mayOfferPayrollConversion === true ? timeframeClaimsInBody(message) : [];
     if (dmTimeframes.length > 0) {
       console.error(`[outreach] LinkedIn message states a timeframe for the payroll offer, discarded: ${JSON.stringify(dmTimeframes)}`);
-      return { ok: false, errorKey: "timeframeStated" };
+      return { ok: false, errorKey: "timeframeStated", timeframes: dmTimeframes };
     }
     return { ok: true, channel: "linkedin", message, historyCount, signals };
   } catch (error) {

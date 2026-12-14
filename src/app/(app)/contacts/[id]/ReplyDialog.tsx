@@ -15,6 +15,7 @@ import { emailDraftBody } from "@/lib/outreach/emailDraftFormat";
 import { nextUndoable } from "@/lib/outreach/generatedDraftUndo";
 import { DEFAULT_MESSAGE_LANGUAGE, type MessageLanguage } from "@/lib/outreach/messageLanguage";
 import { GenerateIcon } from "@/components/icons";
+import { generateErrorText } from "@/lib/outreach/generateErrorText";
 
 export interface ReplyDialogError {
   message: string;
@@ -228,7 +229,7 @@ export function ReplyDialog({
         </div>
         <PayrollConversionOffer labels={g} variant="full" disabled={disabled} />
         {genState && !genState.ok && (
-          <p className="text-danger generate-message-error">{g.generateMessageErrors[genState.errorKey]}</p>
+          <p className="text-danger generate-message-error">{generateErrorText(g.generateMessageErrors, genState)}</p>
         )}
       </form>
       <div className="field">
