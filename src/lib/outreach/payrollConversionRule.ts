@@ -19,17 +19,25 @@
  * what is left is a broken clause - and cannot be fixed by substituting a vaguer phrase without choosing the wording,
  * which is rewriting, and rewriting is the model's job, not a regex's. So a violation costs a retry that NAMES the
  * fragment, and a draft that still carries one is discarded (generateMessage.ts), never silently edited and never
- * kept. Kept-and-logged (the `usted` choice) is not available here: that choice leans on approval refusing the same
- * body, and no approval check reads this rule yet.
+ * kept. Sequence approval reads this same rule on the STORED text (checkTimeframeStated in approvalChecks.ts, consumed through
+ * draftRejectionReason in approvalDecision.ts), so a stated period a BD typed in later is refused too.
  *
  * WHAT IS ENFORCED AND WHAT IS ONLY ASKED. The instruction forbids stating or inventing a period. The check below can
  * only see an EXPLICIT quantity of time (a figure or numeral and a unit, an ordinal month, "a year", "half a year").
  * It cannot see an implication ("pronto", "soon after the pilot", "once they are settled"): that stays prompt-only, which
  * is why the instruction no longer says "imply" - it must not promise a guard that does not exist.
  *
- * KNOWN GAP, DELIBERATE: nothing re-checks this at approval time, and the draft does not record that it was generated
- * with the offer on. That belongs to the slice that wires Sequences; until then the offer is only reachable from the
- * per-message generation paths, which run this check themselves.
+ * WHERE THE GUARANTEE HOLDS. (1) Generation: every path that can build the offer runs timeframeClaimsInBody on what the model
+ * returned, with retry and discard. (2) Sequence approval: approving a step 1 or step 2 draft re-checks the stored subject and
+ * body whatever the offer flag says, because a BD can edit after generation; an edit clears the approval, so the edited text is
+ * checked again. The member's decision and who/when are stored on the Sequence member, and the draft records whether it was
+ * written with the offer (sequence_member / sequence_draft offer_payroll_conversion), which is what the reminder inherits.
+ *
+ * WHERE IT DOES NOT. (a) The three manual surfaces (contact dialog, ReplyDialog, /outreach) have no approval step: the BD reads
+ * and sends from their own mailbox, so only the generation check stands there, and text edited in the composer afterwards is
+ * not re-checked. Nothing is stored about who enabled the offer on those surfaces either (the "lo habilitaste vos" badge is local
+ * UI state); the send itself identifies the BD. (b) Only an EXPLICIT quantity is detected, as described above; an implied
+ * timeframe is prompt-only. (c) Nothing re-checks at release time: approval is the last text gate.
  */
 import { normalizeSubject } from "./subjectRules";
 

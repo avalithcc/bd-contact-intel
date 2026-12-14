@@ -94,11 +94,24 @@ test("a contact with no audience still yields no input, whatever the offer says"
 
 const src = (p: string) => readFileSync(p, "utf8");
 
-test("draftQueries reads the stored facts, hands them to the builder at every call site, and writes the record on insert AND regenerate", () => {
+test("loadFacts selects both records and LEFT JOINs the step 1 draft they come from", () => {
   const q = src("src/lib/sequences/draftQueries.ts");
-  assert.match(q, /sm\.offer_payroll_conversion\b/);
-  assert.match(q, /s1\.offer_payroll_conversion\b/);
-  assert.equal((q.match(/memberDraftInput\(/g) ?? []).length, 4, "one definition and three call sites");
+  const load = q.slice(q.indexOf("async function loadFacts"), q.indexOf("async function loadFacts") + 3000);
+  assert.match(load, /sm\.offer_payroll_conversion\b/);
+  assert.match(load, /s1\.offer_payroll_conversion\b/);
+  assert.match(load, /left join sequence_draft s1 on s1\.sequence_member_id = sm\.id and s1\.step = \$\{STEP\}/, "without the join every s1 column is an unknown alias");
+});
+
+test("every memberDraftInput call site hands it the stored facts, and the parameter has no default", () => {
+  const q = src("src/lib/sequences/draftQueries.ts");
+  assert.match(q, /async function memberDraftInput\([^)]*payrollOffer: PayrollOfferFacts\)/, "a required parameter, never defaulted");
+  const calls = q.match(/await memberDraftInput\([^\n]*\)/g) ?? [];
+  assert.equal(calls.length, 3, "the three call sites");
+  for (const c of calls) assert.match(c, /, facts\.payrollOffer\)$/, c);
+});
+
+test("draftQueries reads the facts in one place and writes the record on insert AND regenerate", () => {
+  const q = src("src/lib/sequences/draftQueries.ts");
   assert.equal((q.match(/payrollOfferFactsFromRow\(/g) ?? []).length, 1, "facts are read in one place");
   assert.equal((q.match(/payrollOfferRecord\(/g) ?? []).length, 1, "the record is built once");
   assert.equal((q.match(/\.\.\.offer\b/g) ?? []).length, 2, "and written on the insert values and on the conflict update");

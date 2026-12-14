@@ -8,13 +8,14 @@ import { and, eq, exists, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, sequence, sequenceDraft, sequenceMember } from "@/db/schema";
 import { sequenceAuditRow } from "./approvalAudit";
-import { checkBodyAddressForm, checkBodyVocabulary, checkStep1Subject, checkTimeframeStated, type BannedVocabularyReason, type TimeframeStatedReason } from "./approvalChecks";
+import { checkBodyAddressForm, checkBodyVocabulary, checkTimeframeStated } from "./approvalChecks";
+import { draftRejectionReason, type DraftRejectionReason } from "./approvalDecision";
 import { bulkApprovalGate } from "./bulkApprovalGate";
 import { parseDraftVersion } from "./draftVersion";
 import { resolveComplianceAudience, type AudienceLanguage, type ComplianceAddress } from "./complianceAudience";
 import { clearDraftHold } from "./draftHold";
 import { languageNow } from "./languageMismatch";
-import { complianceRefusal, type ComplianceRefusal } from "./complianceGate";
+import { complianceRefusal } from "./complianceGate";
 import { COMPLIANCE_CONFIG } from "./config";
 import { SEQUENCE_DETAIL_MEMBER_LIMIT } from "./detailQueries";
 import { canTransition, type MemberState } from "./memberState";
@@ -32,7 +33,7 @@ const REVIEWABLE: Record<ApprovalStep, readonly string[]> = { 1: ["drafted", "ap
 
 export type ApprovalRejection = {
   memberId: string;
-  reason: "not_found" | "not_approvable" | "no_draft" | "unreviewed" | "reply_prefix_subject" | "usted_address_form" | BannedVocabularyReason | TimeframeStatedReason | ComplianceRefusal | SendMomentRefusal;
+  reason: DraftRejectionReason | "unreviewed" | SendMomentRefusal;
 };
 /** `too_many`: the request named more members than the page can ever offer (SEQUENCE_DETAIL_MEMBER_LIMIT). Refused before any lock. */
 export type ApproveResult = { ok: true; approved: string[]; scheduledFor?: Date } | { ok: false; error: "rejected"; rejected: ApprovalRejection[] } | { ok: false; error: "too_many"; limit: number };
@@ -138,27 +139,20 @@ async function approve(bdId: string, memberIds: readonly string[], gated: boolea
       const language = m && d ? { draft: d.language, today: languageNow(step, a?.language ?? null, { chosen: m.draftLanguage, preferred: a?.preferred }, step1Language.get(m.id)) } : undefined;
       const refusal = m && d ? complianceRefusal(a?.address ?? null, d.body, COMPLIANCE_CONFIG, language) : null;
       const bodyCheck = d ? checkBodyVocabulary(d.body, COMPLIANCE_CONFIG, a?.companyNames ?? []) : null;
-      const bodyRefusal = bodyCheck && !bodyCheck.ok ? bodyCheck.reason : null;
       // Judged against the language the draft was WRITTEN in, not the language of today: the text being approved is the
       // stored Spanish one, and a draft whose audience language has since moved is already refused as wrong_language.
       const addressCheck = d ? checkBodyAddressForm(d.body, d.language, COMPLIANCE_CONFIG) : null;
       // Read from the stored text alone, never from the offer flag: a BD edit after generation is what this catches (approvalChecks.checkTimeframeStated).
       const timeframeCheck = d ? checkTimeframeStated(d.subject, d.body, COMPLIANCE_CONFIG) : null;
-      if (!m) rejected.push({ memberId: id, reason: "not_found" });
       // Step 1 cannot be re-approved because the member leaves "drafted"; a step 2 member STAYS "sent", so nothing
       // stopped a second approval from rewriting approvedAt and recomputing scheduledFor against a later `now` —
       // moving a send the BD had already settled. The unapprove path below has always guarded on approvedAt; this
       // one never did. Reachable from a stale tab, and bulk approval widens it from one member to the selection.
-      // `d` undefined falls through to the no_draft branch, which keeps that reason distinct.
-      else if (!(step === 1 ? canTransition(m.state as MemberState, "approved", "approve") : m.state === "sent" && m.reminderDueAt !== null && (d?.approvedAt ?? null) === null)) rejected.push({ memberId: id, reason: "not_approvable" });
-      else if (!d) rejected.push({ memberId: id, reason: "no_draft" });
-      else if (step === 1 && !checkStep1Subject(d.subject).ok) rejected.push({ memberId: id, reason: "reply_prefix_subject" });
-      else if (bodyRefusal) rejected.push({ memberId: id, reason: bodyRefusal });
-      else if (addressCheck && !addressCheck.ok) rejected.push({ memberId: id, reason: addressCheck.reason });
-      else if (timeframeCheck && !timeframeCheck.ok) rejected.push({ memberId: id, reason: timeframeCheck.reason });
-      else if (refusal) rejected.push({ memberId: id, reason: refusal });
+      const approvable = !!m && (step === 1 ? canTransition(m.state as MemberState, "approved", "approve") : m.state === "sent" && m.reminderDueAt !== null && (d?.approvedAt ?? null) === null);
+      const reason = draftRejectionReason({ step, found: !!m, approvable, draft: d ?? null, bodyCheck, addressCheck, timeframeCheck, refusal });
+      if (reason) rejected.push({ memberId: id, reason });
       else if (step === 1) {
-        const moment = resolveSequenceSend(when, { now, schedule: parseSchedule(m.schedule) });
+        const moment = resolveSequenceSend(when, { now, schedule: parseSchedule(m!.schedule) });
         if (moment.ok) moments.set(id, moment.scheduledFor);
         else rejected.push({ memberId: id, reason: moment.reason });
       }

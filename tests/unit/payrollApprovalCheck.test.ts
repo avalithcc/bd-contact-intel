@@ -3,7 +3,7 @@
  * what is STORED, which a BD can have edited since and which the generator never saw. Both read the one rule, timeframeClaimsInBody.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { timeframeClaimsInBody } from "@/lib/outreach/payrollConversionRule";
 import { checkTimeframeStated, parseTimeframeStatedReason, timeframeStatedReason } from "@/lib/sequences/approvalChecks";
@@ -39,10 +39,6 @@ describe("checkTimeframeStated", () => {
     }
   });
 
-  it("does not need the offer to have been enabled: it reads the text alone", () => {
-    assert.equal(checkTimeframeStated.length, 3, "no flag parameter: subject, body, config");
-  });
-
   it("passes a body that keeps the period open and one with a period nowhere near a payroll cue", () => {
     assert.deepEqual(checkTimeframeStated("Asunto", footed(OPEN), COMPLIANCE_CONFIG), { ok: true });
     assert.deepEqual(checkTimeframeStated("Asunto", footed("Hola Ana, tenemos 10 años de experiencia en fintech."), COMPLIANCE_CONFIG), { ok: true });
@@ -74,18 +70,31 @@ describe("the refusal reaches the BD", () => {
     assert.match(es.sequences.reviewErrors.timeframe_stated, /reescribí/);
   });
 
-  it("is wired where approval decides and where the screen words the reason", () => {
+  it("is wired where approval decides, and the screen words the reason", () => {
+    // The decision itself is tested through draftRejectionReason (approvalDecision.test.ts). What only a source match can pin is
+    // that the transaction computes the check from the stored subject and body and hands it to that function.
     const approval = readFileSync("src/lib/sequences/approvalQueries.ts", "utf8");
-    assert.match(approval, /checkTimeframeStated\(d\.subject, d\.body, COMPLIANCE_CONFIG\)/);
-    assert.match(approval, /timeframe_stated|timeframeStatedReason|timeframeCheck/);
+    assert.match(approval, /const timeframeCheck = d \? checkTimeframeStated\(d\.subject, d\.body, COMPLIANCE_CONFIG\) : null;/);
+    assert.match(approval, /draftRejectionReason\(\{[^}]*\bbodyCheck, addressCheck, timeframeCheck, refusal \}\)/, "each computed check is passed as itself, never a stand-in");
     assert.match(readFileSync("src/app/(app)/sequences/[id]/SequenceDetailScreen.tsx", "utf8"), /parseTimeframeStatedReason\(reason\)/);
   });
 });
 
 describe("nothing but a person enables the offer", () => {
-  it("only the setter in draftQueries writes the member's decision", () => {
-    const writers = (readFileSync("src/lib/sequences/draftQueries.ts", "utf8").match(/offerPayrollConversion: (?!null)/g) ?? []).length;
-    assert.ok(writers >= 1);
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : []));
+
+  it("outside the schema, only draftQueries and the payrollOffer record builder assign the offer columns anywhere in src (detailQueries only maps a row to the card's read-only field)", () => {
+    const assigning = files("src").filter((f) => !f.startsWith("src/db/") && /\bofferPayrollConversion:/.test(readFileSync(f, "utf8"))).sort();
+    assert.deepEqual(assigning, ["src/lib/sequences/detailQueries.ts", "src/lib/sequences/draftQueries.ts", "src/lib/sequences/payrollOffer.ts"]);
+  });
+
+  it("the member row is written by one owner-checked function, from a person's choice and the signed-in BD", () => {
+    const q = readFileSync("src/lib/sequences/draftQueries.ts", "utf8");
+    const setter = q.slice(q.indexOf("export async function setMemberOfferPayrollConversion"));
+    const body = setter.slice(0, setter.indexOf("\n}\n"));
+    assert.match(body, /loadFacts\(bdId, memberId\)/, "owner-checked read first");
+    assert.match(body, /offerPayrollConversionByBdId: bdId/);
+    assert.match(body, /\.update\(sequenceMember\)\.set\(record\)/, "the write itself");
     for (const f of ["releaseQueries.ts", "approvalQueries.ts", "seedQueries.ts"]) {
       assert.doesNotMatch(readFileSync(`src/lib/sequences/${f}`, "utf8"), /offerPayrollConversion/, f);
     }
