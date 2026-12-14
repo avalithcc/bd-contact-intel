@@ -35,6 +35,13 @@ export type GenerateMessageLabels = ClientStrings<
     | "generateMessageDraftLabel"
     | "generateMessageDraftHelp"
     | "generateMessageGenerateAction"
+    | "payrollOfferLabel"
+    | "payrollOfferHelp"
+    | "payrollOfferHelpShort"
+    | "payrollOfferEnabledBadge"
+    | "payrollOfferNoticeLead"
+    | "payrollOfferNoticeEmphasis"
+    | "payrollOfferNoticeTail"
   >
 >;
 
@@ -69,6 +76,13 @@ export function pickGenerateMessageLabels(dict: Dictionary): GenerateMessageLabe
     generateMessageDraftLabel: o.generateMessageDraftLabel,
     generateMessageDraftHelp: o.generateMessageDraftHelp,
     generateMessageGenerateAction: o.generateMessageGenerateAction,
+    payrollOfferLabel: o.payrollOfferLabel,
+    payrollOfferHelp: o.payrollOfferHelp,
+    payrollOfferHelpShort: o.payrollOfferHelpShort,
+    payrollOfferEnabledBadge: o.payrollOfferEnabledBadge,
+    payrollOfferNoticeLead: o.payrollOfferNoticeLead,
+    payrollOfferNoticeEmphasis: o.payrollOfferNoticeEmphasis,
+    payrollOfferNoticeTail: o.payrollOfferNoticeTail,
   };
 }
 

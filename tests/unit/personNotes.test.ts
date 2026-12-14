@@ -109,7 +109,7 @@ test("wiring: the single-click action passes the fetching fill as its ad source"
 
 test("wiring: the bulk action passes the stored-only read per contact and makes no fetch or prefill", () => {
   const src = read("src/app/(app)/contacts/bulkMessageActions.ts");
-  assert.match(src, /generatePersonOutreachMessage\(personId, locale, new FormData\(\), readStoredPostingDescriptions\)/);
+  assert.match(src, /generateBulkPersonOutreachMessage\(personId, locale, readStoredPostingDescriptions\)/);
   assert.doesNotMatch(src, /fillCompanyPostingDescriptions|prefillCompanies/);
 });
 

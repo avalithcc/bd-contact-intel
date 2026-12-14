@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import type { GenerateOutreachMessageResult } from "./actions";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
 import { BusyButton } from "@/components/forms/BusyButton";
+import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
+import { generateErrorText } from "@/lib/outreach/generateErrorText";
 
 /**
  * "Generate message" control for one contact — calls a server action bound
@@ -86,6 +88,10 @@ export function GenerateMessageButton({
             {labels.generateMessage}
           </BusyButton>
         ) : choosingLanguage ? (
+          <>
+          {/* Inside this same form, above the two language buttons: a checkbox is a successful control for ANY submitter, so
+              whichever button is pressed carries it. Unmounted with the chooser, so it is off again the next time. */}
+          <PayrollConversionOffer labels={labels} variant="compact" />
           <span
             className="generate-message-language-choice"
             role="group"
@@ -118,6 +124,7 @@ export function GenerateMessageButton({
               ×
             </button>
           </span>
+          </>
         ) : (
           <button
             type="button"
@@ -154,7 +161,7 @@ export function GenerateMessageButton({
 
       {state && !state.ok && (
         <p className="text-danger generate-message-error">
-          {labels.generateMessageErrors[state.errorKey]}
+          {generateErrorText(labels.generateMessageErrors, state)}
         </p>
       )}
     </div>

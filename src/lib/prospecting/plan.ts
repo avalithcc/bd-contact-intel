@@ -8,6 +8,7 @@ import { parseDbTimestamp } from "@/lib/db/timestamp";
 import { resolveProspectLanguage } from "@/lib/prospecting/language";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { OutreachMessageCompany } from "@/lib/outreach/messagePrompt";
+import type { GenerateOutreachErrorKey } from "@/lib/outreach/generateMessage";
 
 /**
  * Drafts per BD per Argentina day. Lowered 8 -> 4 by the owner on 2026-12-02: fewer drafts, each one carrying real research.
@@ -50,9 +51,35 @@ export type RefusalReason =
   | "no_serviceable_market"
   | "invalid_model_output"
   | "banned_vocabulary"
+  | "timeframe_stated"
   | "language_unknown"
   | "unmapped_market"
   | "sequence_rejected";
+
+/**
+ * What the consumer records for each way a generation can fail: a refusal reason (the signal is consumed and the outcome
+ * recorded) or null (transient: the signal stays unconsumed and the next run retries it).
+ *
+ * A Record over the whole error-key union on purpose. The consumer used to map two keys by hand and let everything else fall
+ * through to "retry", so a key added later (timeframeStated) silently became an endless retry burning model calls. With the
+ * exhaustive Record, adding a key to GenerateOutreachErrorKey is a compile error here until someone decides which it is.
+ *
+ * timeframe_stated is unreachable today (auto-prospecting never sets mayOfferPayrollConversion) and is mapped anyway: if a
+ * persistent timeframe ever reached this path, a recorded refusal costs one spent signal, a retry costs a paid call every run.
+ */
+const GENERATE_ERROR_REFUSALS: Record<GenerateOutreachErrorKey, RefusalReason | null> = {
+  invalidModelOutput: "invalid_model_output",
+  bannedVocabulary: "banned_vocabulary",
+  timeframeStated: "timeframe_stated",
+  notFound: null,
+  gatewayNotConfigured: null,
+  generationFailed: null,
+  runOutOfTime: null,
+};
+
+export function refusalForGenerateError(key: GenerateOutreachErrorKey): RefusalReason | null {
+  return GENERATE_ERROR_REFUSALS[key];
+}
 
 /** One leadership contact at the company of an unconsumed signal, as the consumer's single read returns it. */
 export type CandidateRawRow = {

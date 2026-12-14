@@ -24,7 +24,7 @@ const FLAG: Record<AudienceLanguage, string> = { es: "AR", en: "US" };
  * With a preferred language on the contact, THAT is the preselected "resolved" language and its reason names who set it. Unless the
  * selection equals the stored preference, a checkbox offers to save it as the contact's preferred language (preferredCheckbox).
  */
-export function LanguageChoiceDialog({ member: m, name, mode, labels: l, busy, locked, error, onCancel, onConfirm }: { member: DetailMember; name: string; mode: "generate" | "regenerate"; labels: SequenceLabels; busy: boolean; locked: boolean; error: string | null; onCancel: () => void; onConfirm: (language: AudienceLanguage, saveAsPreferred: boolean) => void }) {
+export function LanguageChoiceDialog({ member: m, name, mode, labels: l, memberCount, busy, locked, error, onCancel, onConfirm }: { member: DetailMember; name: string; mode: "generate" | "regenerate"; labels: SequenceLabels; memberCount: number; busy: boolean; locked: boolean; error: string | null; onCancel: () => void; onConfirm: (language: AudienceLanguage, saveAsPreferred: boolean, offerPayroll: boolean) => void }) {
   const resolved = m.audience!.audience!;
   const current = memberLanguage(m)!;
   const baseline = current.baseline;
@@ -32,6 +32,8 @@ export function LanguageChoiceDialog({ member: m, name, mode, labels: l, busy, l
   const [selected, setSelected] = useState<AudienceLanguage>(current.language);
   // The BD's explicit tick/untick; changing the radio forgets it, so the default is derived from the selection again.
   const [saveChoice, setSaveChoice] = useState<boolean | null>(null);
+  // The stored decision is the starting point; it is written on confirm, like the language, and only when it differs.
+  const [offer, setOffer] = useState(m.offerPayrollConversion === true);
   const box = preferredCheckbox(preferred?.language ?? null, selected, current.language);
   const save = box !== null && (saveChoice ?? box.checked);
   const stamp = preferred ? preferredStamp(preferred) : null;
@@ -56,9 +58,11 @@ export function LanguageChoiceDialog({ member: m, name, mode, labels: l, busy, l
     <div className="field"><label className="check"><input type="checkbox" checked={save} onChange={(e) => setSaveChoice(e.target.checked)} /> <span>{fill(lc.savePreferred, { name: first })}</span></label>
       <span className="help">{box.replaces && preferred ? fill(lc.savePreferredReplaces, { lang: word(preferred.language), stamp: stamp ? ` ${fill(lc.preferredStamp, stamp)}` : "" }) : lc.savePreferredHelp}</span></div>
   );
+  // `label.check` as in the approved mockup, built outside the Dialog JSX like the other checkboxes (dialogMarkup.test.ts scans labels inside it).
+  const offerBox = <label className="check"><input type="checkbox" checked={offer} onChange={(e) => setOffer(e.target.checked)} /> <span>{lc.offerPayroll}</span>{offer && <span className="badge badge-info">{lc.offerBadge}</span>}</label>;
   return (
     <Dialog open onClose={onCancel} icon={<GenerateIcon className="icon" />} closeDisabled={busy} title={fill(mode === "generate" ? lc.title : lc.titleRegen, { name })}
-      footer={<><button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>{lc.cancel}</button><button type="button" className="btn btn-primary" disabled={busy || locked} onClick={() => onConfirm(selected, save)}>{fill(mode === "generate" ? lc.confirmGenerate : lc.confirmRegenerate, { lang: word(selected) })}</button></>}>
+      footer={<><button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>{lc.cancel}</button><button type="button" className="btn btn-primary" disabled={busy || locked} onClick={() => onConfirm(selected, save, offer)}>{fill(mode === "generate" ? lc.confirmGenerate : lc.confirmRegenerate, { lang: word(selected) })}</button></>}>
       <div className="stack">
         {selected === baseline
           ? <div className="alert alert-success"><div><strong>{lc.okStrong}</strong> {lc.okRest}</div></div>
@@ -72,6 +76,14 @@ export function LanguageChoiceDialog({ member: m, name, mode, labels: l, busy, l
           </div>
         </fieldset>
         {box && saveBox}
+        <fieldset className="field fieldset"><legend className="label">{lc.offerLegend}</legend>
+          <div className="stack-sm">
+            {offerBox}
+            <div className="meta">↳ {fill(lc.offerStored, { name: first })}</div>
+            {m.draft && <div className="meta">{mode === "regenerate" ? lc.offerExistingDraftRegen : lc.offerExistingDraft}</div>}
+          </div>
+        </fieldset>
+        <div className="alert alert-warn"><WarningIcon className="icon" /><div>{fillStrong(memberCount === 1 ? lc.offerOneAtATimeOne : lc.offerOneAtATimeMany, { count: memberCount === 1 ? lc.offerMembersOne : fill(lc.offerMembersMany, { n: String(memberCount) }) }, ["count"])}</div></div>
         <div className="field"><span className="label">{lc.addressLabel} <span className="badge badge-outline">{lc.addressFixed}</span></span>
           <div className="card"><div className="card-body stack-sm">
             <div><strong>{resolved.address === "mdp" ? t.addrMdp : t.addrMiami}</strong> <span className="meta">· {COMPLIANCE_CONFIG[resolved.address]?.postalAddress}</span></div>

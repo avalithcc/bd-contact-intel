@@ -60,6 +60,8 @@ export interface BuildPersonMessageInputArgs {
   senderTitle?: string;
   language: MessageLanguage;
   channel: OutreachChannel;
+  // The BD's per-message decision to let the draft offer the payroll conversion. Absent means off.
+  mayOfferPayrollConversion?: boolean;
 }
 
 function connectionSummaryNote(connection: PersonConnectionSummary): string {
@@ -74,7 +76,7 @@ function connectionSummaryNote(connection: PersonConnectionSummary): string {
 }
 
 export function buildPersonMessageInput(args: BuildPersonMessageInputArgs): BuildOutreachMessagePromptInput {
-  const { person, connection, signalBodies, company, senderName, senderTitle, language, channel } = args;
+  const { person, connection, signalBodies, company, senderName, senderTitle, language, channel, mayOfferPayrollConversion } = args;
 
   const notes = [
     ...(connection ? [connectionSummaryNote(connection)] : []),
@@ -100,5 +102,6 @@ export function buildPersonMessageInput(args: BuildPersonMessageInputArgs): Buil
     senderTitle,
     language,
     channel,
+    mayOfferPayrollConversion: mayOfferPayrollConversion === true,
   };
 }

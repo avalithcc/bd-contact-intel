@@ -22,6 +22,7 @@ import { REGENERABLE_STATES } from "./detailFlow";
 import { reminderSubject } from "@/lib/outreach/subjectRules";
 import { blocksEditedOverwrite, composeDraft, footerRemovedOnSave, runDraftBatch, type BatchResult, type EditConfirmations, type SkippedEdit } from "./draftCompose";
 import { draftSignals, resolveDraftCompliance, senderIdentity } from "@/lib/sequences/draftInput";
+import { payrollOfferFactsFromRow, payrollOfferRecord, resolvePayrollOffer, type PayrollOfferFacts } from "./payrollOffer";
 import { buildSequenceDraftInputWithHistory } from "./draftHistory";
 import { getRecentEmailHistory } from "@/lib/outreach/queries";
 import { signatureWillFollow } from "@/lib/signature/compose";
@@ -76,7 +77,9 @@ const rowsOf = <T>(r: unknown) => r as T[];
 async function loadFacts(bdId: string, memberId: string, sequenceId?: string) {
   const [r] = rowsOf<Row>(
     await db.execute(sql`
-      select sm.state, sm.hold_reason, sm.draft_language, p.preferred_language, sm.sequence_id::text, p.id::text as person_id, p.email, p.first_name, p.last_name,
+      select sm.state, sm.hold_reason, sm.draft_language, sm.offer_payroll_conversion, sm.offer_payroll_conversion_by_bd_id, sm.offer_payroll_conversion_at,
+             s1.offer_payroll_conversion as step1_offer_payroll_conversion, s1.offer_payroll_conversion_by_bd_id as step1_offer_payroll_conversion_by_bd_id, s1.offer_payroll_conversion_at as step1_offer_payroll_conversion_at,
+             p.preferred_language, sm.sequence_id::text, p.id::text as person_id, p.email, p.first_name, p.last_name,
              p.job_title, p.role_group, p.industry, p.company_key, p.company, b.name as sender_name, b.signature_html,
              ${audienceFactsSql},
              exists (select 1 from sequence_draft d where d.sequence_member_id = sm.id and d.step = ${STEP}) as has_draft,
@@ -89,6 +92,7 @@ async function loadFacts(bdId: string, memberId: string, sequenceId?: string) {
       join sequence s on s.id = sm.sequence_id and s.owner_bd_id = ${bdId}::uuid
       join bd b on b.id = s.owner_bd_id
       join person p on p.id = sm.person_id
+      left join sequence_draft s1 on s1.sequence_member_id = sm.id and s1.step = ${STEP}
       where sm.id = ${memberId}::uuid ${sequenceId ? sql`and sm.sequence_id = ${sequenceId}::uuid` : sql``}`),
   );
   if (!r) return null;
@@ -96,7 +100,7 @@ async function loadFacts(bdId: string, memberId: string, sequenceId?: string) {
   // The recorded human statements about the language, if any: this member's one-off choice and the contact's preferred language.
   // A stored value that is not es/en reads as nothing, so it can never reach the generator (resolveDraftLanguage decides).
   const overrides: DraftLanguageOverrides = { chosen: parseLanguageChoice(r.draft_language), preferred: parseLanguageChoice(r.preferred_language) };
-  return { r, audience, overrides, step1Language: parseLanguageChoice(r.step1_language), step1Subject: (r.step1_subject as string | null) ?? null, state: r.state as string, hasDraft: r.has_draft as boolean, hasReminderDraft: r.has_reminder_draft as boolean, draftEditedAt: r.draft_edited_at == null ? null : parseDbTimestamp(r.draft_edited_at as string | Date), reminderEditedAt: r.reminder_edited_at == null ? null : parseDbTimestamp(r.reminder_edited_at as string | Date) };
+  return { r, audience, overrides, payrollOffer: payrollOfferFactsFromRow(r), step1Language: parseLanguageChoice(r.step1_language), step1Subject: (r.step1_subject as string | null) ?? null, state: r.state as string, hasDraft: r.has_draft as boolean, hasReminderDraft: r.has_reminder_draft as boolean, draftEditedAt: r.draft_edited_at == null ? null : parseDbTimestamp(r.draft_edited_at as string | Date), reminderEditedAt: r.reminder_edited_at == null ? null : parseDbTimestamp(r.reminder_edited_at as string | Date) };
 }
 
 /** Everything the model may see, loaded as the signed-in owner (R6: counts and shared notes only, never messages). */
@@ -127,11 +131,11 @@ async function loadPromptArgs(bdId: string, r: Row, adSource: PostingTextSource)
  * `bdId` is the Sequence owner: loadFacts joins the Sequence on owner_bd_id, so a non-owner never gets a row here and the
  * mailbox read below is always the owner's own (R6).
  */
-async function memberDraftInput(bdId: string, r: Row, audience: ComplianceAudience, overrides: DraftLanguageOverrides, purpose: "first" | "reminder", adSource: PostingTextSource) {
+async function memberDraftInput(bdId: string, r: Row, audience: ComplianceAudience, overrides: DraftLanguageOverrides, purpose: "first" | "reminder", adSource: PostingTextSource, payrollOffer: PayrollOfferFacts) {
   const compliance = resolveDraftCompliance(audience, overrides);
   if (!compliance) return null;
   return buildSequenceDraftInputWithHistory(
-    [{ ...(await loadPromptArgs(bdId, r, adSource)), ...senderIdentity((r.sender_name as string) ?? "", compliance.language) }, audience, purpose, overrides, signatureWillFollow(r.signature_html as string | null)],
+    [{ ...(await loadPromptArgs(bdId, r, adSource)), ...senderIdentity((r.sender_name as string) ?? "", compliance.language) }, audience, purpose, overrides, signatureWillFollow(r.signature_html as string | null), payrollOffer],
     () => getRecentEmailHistory(bdId, r.person_id as string),
   );
 }
@@ -162,7 +166,7 @@ async function draftMember(bdId: string, sequenceId: string, memberId: string, m
     return "skipped";
   }
 
-  const input = audience && compliance ? await memberDraftInput(bdId, r, audience, overrides, reminder ? "reminder" : "first", deps.adSource) : null;
+  const input = audience && compliance ? await memberDraftInput(bdId, r, audience, overrides, reminder ? "reminder" : "first", deps.adSource, facts.payrollOffer) : null;
   if (!audience || !compliance || !input) {
     // No audience (no location signal, or an embargoed jurisdiction): hold, do not draft. The reason is a code; the UI words it.
     await db.update(sequenceMember).set({ holdReason: UNMAPPED_MARKET_HOLD, holdAt: new Date() }).where(and(eq(sequenceMember.id, memberId), sql`${sequenceMember.holdReason} is distinct from ${UNMAPPED_MARKET_HOLD}`));
@@ -171,7 +175,7 @@ async function draftMember(bdId: string, sequenceId: string, memberId: string, m
   }
 
   const generated = await deps.generate(input, 0);
-  if (!generated.ok || !generated.subject || !generated.body) throw new Error(`generation failed: ${generated.ok ? "empty output" : generated.errorKey}`);
+  if (!generated.ok || !generated.subject || !generated.body) throw new Error(`generation failed: ${generated.ok ? "empty output" : generated.errorKey + (generated.timeframes?.length ? ` (${generated.timeframes.join(", ")})` : "")}`);
   // A reminder is threaded onto step 1, so its subject is derived from step 1's and the generated one is never used.
   if (reminder && !facts.step1Subject?.trim()) throw new Error("reminder needs step 1's subject");
   const subject = reminder ? reminderSubject(facts.step1Subject!) : generated.subject;
@@ -188,13 +192,15 @@ async function draftMember(bdId: string, sequenceId: string, memberId: string, m
       guard.skippedEdited.push({ memberId, editedAt: current!.editedAt!.getTime() });
       return "skipped";
     }
-    const values = { sequenceMemberId: memberId, step, ...draft, language: compliance.language };
+    // What this draft was written with, from the same facts the prompt was built from: for a reminder that is step 1's record, never the member's.
+    const offer = payrollOfferRecord(resolvePayrollOffer(reminder ? "reminder" : "first", facts.payrollOffer));
+    const values = { sequenceMemberId: memberId, step, ...draft, language: compliance.language, ...offer };
     if (mode === "missing") {
       if (!(await tx.insert(sequenceDraft).values(values).onConflictDoNothing().returning({ id: sequenceDraft.id })).length) return "skipped";
     } else {
       await tx.insert(sequenceDraft).values(values).onConflictDoUpdate({
         target: [sequenceDraft.sequenceMemberId, sequenceDraft.step],
-        set: { ...draft, language: compliance.language, generatedAt: new Date(), editedAt: null, editedByBdId: null, reviewedAt: null, reviewedByBdId: null, approvedAt: null, approvedByBdId: null, scheduledFor: null },
+        set: { ...draft, language: compliance.language, ...offer, generatedAt: new Date(), editedAt: null, editedByBdId: null, reviewedAt: null, reviewedByBdId: null, approvedAt: null, approvedByBdId: null, scheduledFor: null },
       });
       await tx.insert(auditLog).values(sequenceAuditRow("regenerate", { actorBdId: bdId, personId: r.person_id as string, memberId, sequenceId, step }));
     }
@@ -221,7 +227,7 @@ export async function memberDraftSignals(bdId: string, memberId: string, step: 1
   if (!facts) return null;
   if (!facts.audience) return [];
   const overrides = step === REMINDER_STEP ? pinToStep1(facts.overrides, facts.step1Language) : facts.overrides;
-  const input = await memberDraftInput(bdId, facts.r, facts.audience, overrides, step === REMINDER_STEP ? "reminder" : "first", readStoredPostingDescriptions);
+  const input = await memberDraftInput(bdId, facts.r, facts.audience, overrides, step === REMINDER_STEP ? "reminder" : "first", readStoredPostingDescriptions, facts.payrollOffer);
   return input ? draftSignals(input) : [];
 }
 
@@ -313,7 +319,7 @@ export async function regenerateDraftSubject(
 
   const { r, audience, overrides: languageOverrides } = facts;
   const compliance = audience && resolveDraftCompliance(audience, languageOverrides);
-  const base = audience && compliance ? await memberDraftInput(bdId, r, audience, languageOverrides, "first", overrides.adSource ?? readStoredPostingDescriptions) : null;
+  const base = audience && compliance ? await memberDraftInput(bdId, r, audience, languageOverrides, "first", overrides.adSource ?? readStoredPostingDescriptions, facts.payrollOffer) : null;
   if (!base) return { ok: false, error: "not_editable" };
 
   const generate = overrides.generateSubject ?? runGenerateOutreachSubject;
@@ -368,6 +374,24 @@ export async function setMemberDraftLanguage(bdId: string, memberId: string, lan
   const refusal = languageWriteRefusal(facts);
   if (refusal) return refusal;
   const record = language === null ? { draftLanguage: null, draftLanguageByBdId: null, draftLanguageAt: null } : { draftLanguage: language, draftLanguageByBdId: bdId, draftLanguageAt: new Date() };
+  await db.update(sequenceMember).set(record).where(eq(sequenceMember.id, memberId));
+  return { ok: true };
+}
+
+export type SetPayrollOfferResult = { ok: true } | { ok: false; error: "not_found" | "not_editable" };
+
+/**
+ * Records (or, with null, clears back to "never decided") a person's choice to let ONE member's step 1 draft offer the move to the client's
+ * payroll, with who and when. Owner-checked (loadFacts joins the Sequence on the owner) and one member at a time: there is deliberately no
+ * bulk form. Only a member whose step 1 is still editable: after that the reminder inherits from the step 1 DRAFT (payrollOffer.ts), so a
+ * later change here could not reach it anyway. It generates nothing: the choice applies to the next generate or regenerate of step 1.
+ * The who/when pair is the record; like the language choice it writes no audit_log row.
+ */
+export async function setMemberOfferPayrollConversion(bdId: string, memberId: string, enabled: boolean | null): Promise<SetPayrollOfferResult> {
+  const facts = await loadFacts(bdId, memberId);
+  if (!facts) return { ok: false, error: "not_found" };
+  if (!EDITABLE.includes(facts.state)) return { ok: false, error: "not_editable" };
+  const record = enabled === null ? { offerPayrollConversion: null, offerPayrollConversionByBdId: null, offerPayrollConversionAt: null } : { offerPayrollConversion: enabled, offerPayrollConversionByBdId: bdId, offerPayrollConversionAt: new Date() };
   await db.update(sequenceMember).set(record).where(eq(sequenceMember.id, memberId));
   return { ok: true };
 }

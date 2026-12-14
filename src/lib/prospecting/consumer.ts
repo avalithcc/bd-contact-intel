@@ -41,6 +41,7 @@ import {
   candidateFromRow,
   companyFactRefusal,
   planProspectRun,
+  refusalForGenerateError,
   type CandidateRawRow,
   type ProspectCandidate,
   type ProspectDecision,
@@ -195,8 +196,8 @@ async function draftOne(c: ProspectCandidate, generate: typeof generateText | un
   const result = await runGenerateOutreachMessage({ ...built, signatureFollows: signatureWillFollow(c.bdSignatureHtml) }, 0, generate);
   if (result.ok && result.subject && result.body) return { ...base, outcome: "drafted", subject: result.subject, body: result.body, language, address: audience.address, bdName: c.bdName, email: audience.email };
   if (result.ok) return { ...base, outcome: "refused", reason: "invalid_model_output" };
-  if (result.errorKey === "invalidModelOutput") return { ...base, outcome: "refused", reason: "invalid_model_output" };
-  if (result.errorKey === "bannedVocabulary") return { ...base, outcome: "refused", reason: "banned_vocabulary" };
+  const reason = refusalForGenerateError(result.errorKey);
+  if (reason) return { ...base, outcome: "refused", reason };
   return "failed"; // transient (gateway, network): leave the signal unconsumed so the next run retries it
 }
 

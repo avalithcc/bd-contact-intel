@@ -6,6 +6,7 @@ import { Dialog } from "@/components/Dialog";
 import { AttachmentsField } from "@/components/email/AttachmentsField";
 import { useEmailAttachments } from "@/components/email/useEmailAttachments";
 import { BusyButton } from "@/components/forms/BusyButton";
+import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
 import type { AttachmentRef } from "@/lib/email/attachments/load";
 import type { ContactRecordLabels } from "@/lib/contacts/labels";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
@@ -14,6 +15,7 @@ import { emailDraftBody } from "@/lib/outreach/emailDraftFormat";
 import { nextUndoable } from "@/lib/outreach/generatedDraftUndo";
 import { DEFAULT_MESSAGE_LANGUAGE, type MessageLanguage } from "@/lib/outreach/messageLanguage";
 import { GenerateIcon } from "@/components/icons";
+import { generateErrorText } from "@/lib/outreach/generateErrorText";
 
 export interface ReplyDialogError {
   message: string;
@@ -225,8 +227,9 @@ export function ReplyDialog({
             </p>
           )}
         </div>
+        <PayrollConversionOffer labels={g} variant="full" disabled={disabled} />
         {genState && !genState.ok && (
-          <p className="text-danger generate-message-error">{g.generateMessageErrors[genState.errorKey]}</p>
+          <p className="text-danger generate-message-error">{generateErrorText(g.generateMessageErrors, genState)}</p>
         )}
       </form>
       <div className="field">
