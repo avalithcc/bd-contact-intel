@@ -10,6 +10,7 @@ import { runGenerateOutreachMessage, type GenerateOutreachMessageResult } from "
 import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { Locale } from "@/lib/i18n/locales";
 import { isMessageLanguage, type MessageLanguage } from "@/lib/outreach/messageLanguage";
+import { legacyContactRegister } from "@/lib/outreach/legacyContactRegister";
 import { readPayrollConversionOffer, readRegisterChoice } from "@/lib/outreach/personMessageForm";
 
 export type { GenerateOutreachMessageResult };
@@ -81,8 +82,16 @@ export async function generateOutreachMessage(
       // generation lives on the record page and the bulk action instead.
       channel: "linkedin",
       mayOfferPayrollConversion: readPayrollConversionOffer(formData),
-      // The legacy contact table has no country, so with no valid form value the register stays neutral.
-      register: readRegisterChoice(formData) ?? undefined,
+      // The legacy `contact` table has no country column, so this door resolved to neutral for everybody until
+      // legacyContactRegister went through person_id_map to the mapped person's own country. A form value still wins,
+      // but no door renders the select yet, so in practice the resolution is what decides.
+      //
+      // THIS DOOR GENERATES FOR LINKEDIN, and on LinkedIn a register the model will not obey makes generation REFUSE
+      // rather than log and keep, because a DM has no retry loop behind it and no approval gate. So turning the
+      // register on here can make this button fail where it always produced something: only after the retry also came
+      // back wrong, and the BD sees a reason and can press again. That is the trade the refusal was chosen for - a DM
+      // is copied and sent by hand, with nothing downstream to catch it.
+      register: readRegisterChoice(formData) ?? (await legacyContactRegister(contactId)),
     },
     history.length,
   );
