@@ -35,11 +35,13 @@ import {
   type RegenerateSubjectResult,
   saveDraftEdit,
   setMemberDraftLanguage,
+  setMemberOfferPayrollConversion,
   setMemberPreferredLanguage,
   type DraftBatchResult,
   type KeepLanguageResult,
   type SaveEditResult,
   type SetLanguageResult,
+  type SetPayrollOfferResult,
 } from "@/lib/sequences/draftQueries";
 import { parseLanguageChoice } from "@/lib/sequences/languageChoice";
 import { validConfirmations } from "@/lib/sequences/draftCompose";
@@ -148,6 +150,17 @@ export async function clearDraftLanguage(memberId: string): Promise<SetLanguageR
   if (!isUuid(memberId)) return { ok: false, error: "not_found" };
   const me = await getCurrentBd();
   return setMemberDraftLanguage(me.id, memberId, null);
+}
+
+/**
+ * "Ofrecer el pase a nómina" in the language dialog: records the decision on ONE member (who and when come from the signed-in BD). Only a
+ * real boolean is accepted; there is deliberately no bulk form. Refused when step 1 is no longer editable or the BD does not own the Sequence.
+ */
+export async function setMemberPayrollOffer(memberId: string, enabled: unknown): Promise<SetPayrollOfferResult | { ok: false; error: "invalid_value" }> {
+  if (typeof enabled !== "boolean") return { ok: false, error: "invalid_value" };
+  if (!isUuid(memberId)) return { ok: false, error: "not_found" };
+  const me = await getCurrentBd();
+  return setMemberOfferPayrollConversion(me.id, memberId, enabled);
 }
 
 /** "Regenerar" (single or bulk): explicit replacement, clears review and approval. */

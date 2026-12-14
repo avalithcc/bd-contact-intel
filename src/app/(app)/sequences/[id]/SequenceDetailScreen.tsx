@@ -31,6 +31,7 @@ import {
   keepDraftLanguage,
   savePreferredDraftLanguage,
   clearDraftLanguage,
+  setMemberPayrollOffer,
   generateMemberDraft,
   loadReviewSignals,
   markDraftReviewed,
@@ -249,7 +250,7 @@ export function SequenceDetailScreen({ detail, labels: l, sendLabels, now, viewe
    * contact and this member keeps no one-off; otherwise it is stored on the member only when it differs from what the system resolves
    * (the preferred language when there is one).
    */
-  async function confirmLanguage(selected: AudienceLanguage, saveAsPreferred: boolean) {
+  async function confirmLanguage(selected: AudienceLanguage, saveAsPreferred: boolean, offerPayroll: boolean) {
     const m = lang ? member(lang.memberId) : null;
     const current = m ? memberLanguage(m) : null;
     if (!lang || !m || !current) return;
@@ -259,6 +260,13 @@ export function SequenceDetailScreen({ detail, labels: l, sendLabels, now, viewe
       const r = await guarded(() => (step.action === "preferred" ? savePreferredDraftLanguage(m.memberId, step.language) : step.action === "set" ? chooseDraftLanguage(m.memberId, step.language) : clearDraftLanguage(m.memberId)), setLangError);
       if (!r) return;
       if (!r.ok) return setLangError(l.languageChoice.saveFailed);
+      router.refresh();
+    }
+    // Same shape as the language write: stored on confirm, only when it changed, and a refusal stays in the dialog (setLangError).
+    if (offerPayroll !== (m.offerPayrollConversion === true)) {
+      const r = await guarded(() => setMemberPayrollOffer(m.memberId, offerPayroll), setLangError);
+      if (!r) return;
+      if (!r.ok) return setLangError(r.error === "not_editable" ? l.languageChoice.offerNotEditable : l.languageChoice.offerSaveFailed);
       router.refresh();
     }
     const { memberId, mode, review } = lang;
@@ -496,8 +504,8 @@ export function SequenceDetailScreen({ detail, labels: l, sendLabels, now, viewe
           }} />
       )}
       {lang && member(lang.memberId) && (
-        <LanguageChoiceDialog key={lang.memberId} member={member(lang.memberId)!} name={[member(lang.memberId)!.firstName, member(lang.memberId)!.lastName].filter(Boolean).join(" ") || l.unnamed} mode={lang.mode} labels={l}
-          busy={busy} locked={lock.active} error={langError} onCancel={() => { setLang(null); setLangError(null); }} onConfirm={(language, saveAsPreferred) => void confirmLanguage(language, saveAsPreferred)} />
+        <LanguageChoiceDialog key={lang.memberId} member={member(lang.memberId)!} name={[member(lang.memberId)!.firstName, member(lang.memberId)!.lastName].filter(Boolean).join(" ") || l.unnamed} mode={lang.mode} labels={l} memberCount={detail.members.filter((x) => !x.discardedAt).length}
+          busy={busy} locked={lock.active} error={langError} onCancel={() => { setLang(null); setLangError(null); }} onConfirm={(language, saveAsPreferred, offerPayroll) => void confirmLanguage(language, saveAsPreferred, offerPayroll)} />
       )}
       {editing && <EditSequenceDialog open name={detail.name} cap={detail.dailySendCap} labels={l} onClose={closeDialogs} onSave={onEdit} busy={busy} error={error} />}
     </>

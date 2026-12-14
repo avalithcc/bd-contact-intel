@@ -76,6 +76,8 @@ export type DetailMember = {
   languageChoice?: { language: AudienceLanguage; byName: string | null; at: Date | null } | null;
   /** The contact's own preferred language (person.preferred_language), with who set it and when, from person_property_history; null when it is Automático. */
   preferredLanguage?: { language: AudienceLanguage; byName: string | null; at: Date | null } | null;
+  /** The BD's recorded decision to offer the payroll conversion in step 1 (sequence_member.offer_payroll_conversion); NULL and false both read false (payrollOffer.ts). */
+  offerPayrollConversion?: boolean;
 };
 
 /** `sentToday`: sends recorded today (Miami day) from this Sequence's sending account, pending claims included: what the daily cap has already used. */
@@ -110,7 +112,7 @@ async function readDetail(ex: Executor, sequenceId: string, onlyOwnedBy: string 
   const rows = (await ex.execute(sql`
     select s.id::text as sid, s.name, s.owner_bd_id::text as owner_id, ob.name as owner_name, s.schedule, s.daily_send_cap, ea.email_address, used.n as sent_today,
            sm.id::text as member_id, sm.person_id::text as person_id, sm.state, sm.hold_reason, sm.sent_at, sm.replied_at, sm.reminder_due_at,
-           sm.discarded_at, sm.discard_reason, sm.discarded_by_bd_id::text as discarded_by_bd_id, sm.draft_language, sm.draft_language_at, lb.name as draft_language_by_name, p.preferred_language,
+           sm.discarded_at, sm.discard_reason, sm.discarded_by_bd_id::text as discarded_by_bd_id, sm.draft_language, sm.draft_language_at, lb.name as draft_language_by_name, sm.offer_payroll_conversion, p.preferred_language,
            case when p.preferred_language is not null then (select json_build_object('by', pb.name, 'at', pph.at) from person_property_history pph left join bd pb on pb.id = pph.changed_by_bd_id
              where pph.person_id = sm.person_id and pph.property = 'preferredLanguage' order by pph.at desc limit 1) end as preferred_language_edit,
            p.first_name, p.last_name, p.job_title, ${companyNameColumnsSql}, p.company_key, p.email, p.email_status = 'verified' as verified, p.role_group, p.city, p.region, p.country, cn.country as company_country,
@@ -186,6 +188,7 @@ async function readDetail(ex: Executor, sequenceId: string, onlyOwnedBy: string 
       companyCountry: ((r.audience_company_country as string | null)?.trim() || null),
       languageChoice: languageChoiceOf(r),
       preferredLanguage: preferredLanguageOf(r),
+      offerPayrollConversion: r.offer_payroll_conversion === true,
       // The detail read names two of the audience columns differently (`country` is also the place, `audience_company_country` is not `cn.country`).
       audience: buildMemberAudience(audienceInputsFromRow({ ...r, person_country: r.country ?? null, company_country: r.audience_company_country ?? null })),
     })),
