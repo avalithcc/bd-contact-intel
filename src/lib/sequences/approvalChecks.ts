@@ -2,6 +2,8 @@
 import { bannedTermsInBody } from "@/lib/outreach/subjectRules";
 import { ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { timeframeClaimsInBody } from "@/lib/outreach/payrollConversionRule";
+import { wrongRegisterMarkersInBody } from "@/lib/outreach/spanishRegisterRule";
+import { parseRegisterChoice } from "./spanishRegister";
 import { splitFooter } from "./complianceFooter";
 import type { ComplianceConfig } from "./config";
 
@@ -59,6 +61,41 @@ export function checkBodyAddressForm(body: string, language: string | null, conf
   const message = splitFooter(body, config)?.message ?? body;
   const markers = ustedMarkersInBody(message);
   return markers.length ? { ok: false, reason: "usted_address_form", markers } : { ok: true };
+}
+
+/** The refusal for a stored draft written in the wrong register; the reason carries the forms after the colon, like timeframe_stated. */
+export const WRONG_REGISTER_KEY = "wrong_register";
+export type WrongRegisterReason = `${typeof WRONG_REGISTER_KEY}:${string}`;
+export const wrongRegisterReason = (forms: readonly string[]): WrongRegisterReason => `${WRONG_REGISTER_KEY}:${forms.join(", ")}`;
+/** The forms named in a reason built by wrongRegisterReason; null for any other reason. */
+export const parseWrongRegisterReason = (reason: string): string | null => (reason.startsWith(`${WRONG_REGISTER_KEY}:`) ? reason.slice(WRONG_REGISTER_KEY.length + 1) : null);
+
+export type RegisterCheck = { ok: true } | { ok: false; reason: WrongRegisterReason; forms: string[] };
+
+/**
+ * A stored draft whose body contradicts the register it was WRITTEN for. This is the other half of the generation-time
+ * check, and the half that makes it safe: generation retries and then LOGS AND KEEPS a wrong register rather than
+ * refusing, because on the automatic path a refusal permanently spends the company's hiring signal for 30 days. That
+ * trade is only defensible because this refuses the same body, so nothing ships while it is wrong. Delete this and the
+ * generation-time log becomes the log-and-return that let 81.5% of live subjects break their rule unnoticed.
+ *
+ * JUDGED AGAINST THE DRAFT'S OWN STORED REGISTER, never against the contact's country today. A draft was asked to be
+ * written one way; re-resolving at approval would let an edit to the person's country retroactively refuse a draft that
+ * was correct when it was written. `sequence_draft.register` exists for exactly this, and defaults to 'neutral', which
+ * is true of every row stored before it.
+ *
+ * It also catches what generation never saw: a BD can edit a stored draft, and an edit is otherwise unchecked.
+ *
+ * THE FOOTER MUST BE SPLIT OFF, and here that is load-bearing rather than tidy: a RETIRED opt-out sentence reads "Si
+ * prefieres no recibir más correos nuestros", and `prefieres` is a tuteo marker. 17 of the 91 stored drafts still carry
+ * it, so without the split a correct voseo body would be refused for its own boilerplate.
+ */
+export function checkRegister(body: string, language: string | null, register: string | null, config: ComplianceConfig): RegisterCheck {
+  if (language !== "es") return { ok: true };
+  const asked = parseRegisterChoice(register) ?? "neutral";
+  const message = splitFooter(body, config)?.message ?? body;
+  const forms = wrongRegisterMarkersInBody(message, asked);
+  return forms.length ? { ok: false, reason: wrongRegisterReason(forms), forms } : { ok: true };
 }
 
 /** The refusal for a stored draft that states a period for the payroll offer; the reason carries the fragments after the colon, like banned_vocabulary. */

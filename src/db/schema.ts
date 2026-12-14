@@ -1910,6 +1910,13 @@ export const sequenceMember = pgTable(
     offerPayrollConversion: boolean("offer_payroll_conversion"),
     offerPayrollConversionByBdId: uuid("offer_payroll_conversion_by_bd_id").references(() => bd.id),
     offerPayrollConversionAt: timestamp("offer_payroll_conversion_at", { withTimezone: true }),
+    // A person's choice of the draft's Spanish REGISTER ("neutral" | "voseo"), with who and when. NULL = nobody chose:
+    // the contact's own country decides (spanishRegister.ts), exactly as draft_language above defers to the audience.
+    // Free text in the DB, validated at the write boundary, no CHECK - the same convention as draft_language and
+    // person.preferred_language. The three are written and cleared together.
+    draftRegister: text("draft_register"),
+    draftRegisterByBdId: uuid("draft_register_by_bd_id").references(() => bd.id),
+    draftRegisterAt: timestamp("draft_register_at", { withTimezone: true }),
     holdReason: text("hold_reason"),
     holdAt: timestamp("hold_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1961,6 +1968,16 @@ export const sequenceDraft = pgTable(
     offerPayrollConversion: boolean("offer_payroll_conversion").notNull().default(false),
     offerPayrollConversionByBdId: uuid("offer_payroll_conversion_by_bd_id").references(() => bd.id),
     offerPayrollConversionAt: timestamp("offer_payroll_conversion_at", { withTimezone: true }),
+    // The Spanish REGISTER this draft was WRITTEN with ("neutral" | "voseo"), stamped at generation. 'neutral' for every
+    // row stored before the column, which is true: the register did not exist, and every one of them was written in
+    // neutral Spanish (5 of them in voseo against the prompt's wishes, which is a different problem - see
+    // spanishRegisterRule.ts).
+    //
+    // THE APPROVAL CHECK READS THIS AND NOT THE PERSON'S COUNTRY, which is the whole reason the column exists. A draft
+    // must be judged against the register it was asked to be written in; resolving the register again at approval would
+    // let a later edit to the contact's country retroactively refuse a draft that was correct when it was written. Same
+    // call payrollOffer.ts makes for the reminder, which follows the step 1 DRAFT's record and not the member's flag.
+    register: text("register").notNull().default("neutral"),
   },
   (t) => ({
     memberStepUnique: unique("sequence_draft_member_step_unique").on(t.sequenceMemberId, t.step),

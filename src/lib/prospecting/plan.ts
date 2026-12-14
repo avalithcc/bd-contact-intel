@@ -52,6 +52,7 @@ export type RefusalReason =
   | "invalid_model_output"
   | "banned_vocabulary"
   | "timeframe_stated"
+  | "wrong_register"
   | "language_unknown"
   | "unmapped_market"
   | "sequence_rejected";
@@ -66,11 +67,18 @@ export type RefusalReason =
  *
  * timeframe_stated is unreachable today (auto-prospecting never sets mayOfferPayrollConversion) and is mapped anyway: if a
  * persistent timeframe ever reached this path, a recorded refusal costs one spent signal, a retry costs a paid call every run.
+ *
+ * wrong_register is unreachable for a DIFFERENT reason, and the difference matters if this is ever revisited: this path
+ * generates EMAILS, and the email flow does not return that key at all. It retries, then logs and keeps the draft for
+ * approval to refuse, precisely so a register slip never spends a hiring signal. Only the click-driven LinkedIn exit
+ * refuses outright, because a DM has no approval gate behind it. Mapped to a refusal on the same arithmetic as above:
+ * were it ever to arrive here, one spent signal beats a paid call on every run forever.
  */
 const GENERATE_ERROR_REFUSALS: Record<GenerateOutreachErrorKey, RefusalReason | null> = {
   invalidModelOutput: "invalid_model_output",
   bannedVocabulary: "banned_vocabulary",
   timeframeStated: "timeframe_stated",
+  wrongRegister: "wrong_register",
   notFound: null,
   gatewayNotConfigured: null,
   generationFailed: null,

@@ -117,3 +117,19 @@ test("no form appears in both lists", () => {
   const both = (VOSEO_MARKERS as readonly string[]).filter((m) => (TUTEO_MARKERS as readonly string[]).includes(m));
   assert.deepEqual(both, []);
 });
+
+test("the PRONOUN is a marker, and the possessive is not", () => {
+  // Spanish is pro-drop, so an explicit pronoun is the loud case. `tu`/`tuyo` are correct in BOTH registers, which is
+  // why the usted guard needed no change for this feature - and why this check must keep accents: `tú` and `tu` are the
+  // same string once diacritics are stripped.
+  assert.deepEqual(wrongRegisterMarkersInBody("¿vos tenés tiempo?", "neutral"), ["vos", "tenés"]);
+  assert.deepEqual(wrongRegisterMarkersInBody("¿tú tienes tiempo?", "voseo"), ["tú", "tienes"]);
+  assert.deepEqual(wrongRegisterMarkersInBody("tu equipo y el tuyo", "voseo"), []);
+  assert.deepEqual(wrongRegisterMarkersInBody("tu equipo y el tuyo", "neutral"), []);
+});
+
+test("vosotros does not match the vos pronoun", () => {
+  // Word boundaries, not substrings. `decidís` IS flagged, and that is the documented vosotros collision: these
+  // messages are written to one named reader, so vosotros has no reason to appear, and a refusal sends it to a human.
+  assert.deepEqual(wrongRegisterMarkersInBody("vosotros decidís", "neutral"), ["decidís"]);
+});

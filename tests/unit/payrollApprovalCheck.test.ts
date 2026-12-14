@@ -75,7 +75,10 @@ describe("the refusal reaches the BD", () => {
     // that the transaction computes the check from the stored subject and body and hands it to that function.
     const approval = readFileSync("src/lib/sequences/approvalQueries.ts", "utf8");
     assert.match(approval, /const timeframeCheck = d \? checkTimeframeStated\(d\.subject, d\.body, COMPLIANCE_CONFIG\) : null;/);
-    assert.match(approval, /draftRejectionReason\(\{[^}]*\bbodyCheck, addressCheck, timeframeCheck, refusal \}\)/, "each computed check is passed as itself, never a stand-in");
+    // registerCheck joined this list on 2026-12-14 (the Argentine voseo register) and sits between the address form and
+    // the timeframe, which is the refusal ORDER a BD sees. Keep the names, not the count: the point is that each
+    // computed check is handed over as itself rather than a stand-in.
+    assert.match(approval, /draftRejectionReason\(\{[^}]*\bbodyCheck, addressCheck, registerCheck, timeframeCheck, refusal \}\)/, "each computed check is passed as itself, never a stand-in");
     assert.match(readFileSync("src/app/(app)/sequences/[id]/SequenceDetailScreen.tsx", "utf8"), /parseTimeframeStatedReason\(reason\)/);
   });
 });

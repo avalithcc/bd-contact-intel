@@ -61,6 +61,11 @@ export type SpanishRegister = "neutral" | "voseo";
  * the safe end of the mistake.
  */
 export const VOSEO_MARKERS = [
+  // The PRONOUN, which is the clearest marker of all and the reason this check cannot repair. Spanish is pro-drop, so
+  // the verbs carry the register most of the time and an explicit pronoun is the loud case: "¿vos tenés tiempo?".
+  // `vos` does not match inside `vosotros` - containsWord uses Unicode word boundaries - and `tú` does not match the
+  // possessive `tu`, which is correct in BOTH registers, because this check keeps accents where the others strip them.
+  "vos",
   "tenés", "podés", "querés", "sabés", "hacés", "volvés", "ponés", "creés", "leés",
   "necesitás", "buscás", "trabajás", "pensás", "manejás", "considerás", "andás", "contás",
   "decís", "preferís", "decidís", "venís",
@@ -69,6 +74,7 @@ export const VOSEO_MARKERS = [
 
 /** The tuteo twins of the list above, in the same order where a twin exists. Refused when voseo is the asked register. */
 export const TUTEO_MARKERS = [
+  "tú",
   "tienes", "puedes", "quieres", "sabes", "haces", "vuelves", "pones", "crees", "lees",
   "necesitas", "buscas", "trabajas", "piensas", "manejas", "consideras", "andas",
   "dices", "prefieres", "decides", "vienes",

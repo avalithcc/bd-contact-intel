@@ -508,6 +508,7 @@ export const en = {
       invalidModelOutput: "The generated draft came back in an unexpected format. Try again in a moment.",
       bannedVocabulary: "The draft kept using vendor vocabulary we do not allow after several attempts, so it was discarded. Try again.",
       timeframeStated: "The draft kept stating a concrete period for the payroll offer ({period}), which must stay open, so it was discarded. Try again.",
+      wrongRegister: "The message came back addressing the reader in the wrong form ({forms}) for the register this contact gets, so it was discarded. Try again.",
       runOutOfTime: "Not generated: the run ran out of time. Select only these contacts by hand and generate again. Using the filter again starts from the same first contacts.",
     },
     // Shown above the generated message when prior LinkedIn history was fed
@@ -1980,6 +1981,7 @@ export const en = {
       invalid_model_output: "The model returned something unusable",
       banned_vocabulary: "The draft used banned vocabulary",
       timeframe_stated: "The draft kept stating a concrete period for the payroll offer",
+      wrong_register: "The draft addressed the reader in the wrong form for this contact (tú where vos was asked for, or the reverse)",
       language_unknown: "The person has no country, or a country outside the language lists: fill in the country to write to them",
       unmapped_market: "The person's country maps to no market, so there is no legal footer to write",
       sequence_rejected: "The Sequences rules refused to add this person (suppression, company limit or already in another sequence)",
@@ -4296,6 +4298,7 @@ export const en = {
       banned_vocabulary: "The email body uses vocabulary we do not allow: {term}. Remove or rewrite it before approving.",
       timeframe_stated: "The email states a concrete period for the move to payroll ({period}). That period must stay open: rewrite that part before approving (for example, \"after some months\").",
       usted_address_form: "The body addresses the contact as \"usted\" (\"usted\", \"suyo\" or \"suya\") while our Spanish emails use \"tú\". Change that part before approving.",
+      wrong_register: "The body addresses the contact in the wrong form ({forms}) for the register this draft was written for. Change those words before approving.",
       invalid_time: "That date or time is not valid.",
       past: "That time has already passed.",
       too_soon: "Pick a time at least 5 minutes ahead.",
