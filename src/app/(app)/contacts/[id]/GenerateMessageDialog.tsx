@@ -11,6 +11,7 @@ import type { OutreachChannel } from "@/lib/outreach/channel";
 import { DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
 import { DEFAULT_MESSAGE_LANGUAGE, type MessageLanguage } from "@/lib/outreach/messageLanguage";
 import { BusyButton } from "@/components/forms/BusyButton";
+import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
 
 /**
  * "Generar mensaje" dialog (mockups/contact-record.html #generate): Canal +
@@ -145,6 +146,8 @@ export function GenerateMessageDialog({
             </select>
           </div>
         </div>
+
+        <PayrollConversionOffer labels={l} variant="full" disabled={pending} />
 
         {state?.ok && state.signals.length > 0 && (
           <div className="field">

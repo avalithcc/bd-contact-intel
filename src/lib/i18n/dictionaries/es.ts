@@ -523,6 +523,15 @@ export const es: typeof en = {
     generateMessageDraftHelp:
       "Borrador de IA. Revisar antes de enviar. No se registra nada hasta que se envíe o copie.",
     generateMessageGenerateAction: "Generar",
+    payrollOfferLabel: "Ofrecer el pase a nómina, sin fee",
+    payrollOfferHelp:
+      "Habilita que el mensaje mencione que el perfil puede pasar a la nómina del cliente después de algunos meses, sin cargo. El plazo no se nombra: eso se conversa en la call.",
+    payrollOfferHelpShort: "El plazo no se nombra.",
+    payrollOfferEnabledBadge: "lo habilitaste vos",
+    payrollOfferNoticeLead: "Con esto habilitado, el mensaje puede ofrecer el pase a nómina ",
+    payrollOfferNoticeEmphasis: "una sola vez",
+    payrollOfferNoticeTail:
+      " y nunca en el asunto. Si el modelo intenta poner un plazo concreto, el borrador se rechaza en vez de salir.",
   },
 
   leads: {

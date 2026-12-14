@@ -544,6 +544,15 @@ export const en = {
     generateMessageDraftLabel: "Draft",
     generateMessageDraftHelp: "AI draft. Review before sending. Nothing is logged until it's sent or copied.",
     generateMessageGenerateAction: "Generate",
+    payrollOfferLabel: "Offer the move to payroll, no fee",
+    payrollOfferHelp:
+      "Lets the message mention that the profile can move onto the client's payroll after a few months, at no charge. The period is never named: that is for the call.",
+    payrollOfferHelpShort: "The period is never named.",
+    payrollOfferEnabledBadge: "you enabled it",
+    payrollOfferNoticeLead: "With this enabled, the message may offer the move to payroll ",
+    payrollOfferNoticeEmphasis: "only once",
+    payrollOfferNoticeTail:
+      " and never in the subject. If the model tries to state a concrete period, the draft is rejected instead of going out.",
   },
 
   leads: {

@@ -6,6 +6,7 @@ import { Dialog } from "@/components/Dialog";
 import { AttachmentsField } from "@/components/email/AttachmentsField";
 import { useEmailAttachments } from "@/components/email/useEmailAttachments";
 import { BusyButton } from "@/components/forms/BusyButton";
+import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
 import type { AttachmentRef } from "@/lib/email/attachments/load";
 import type { ContactRecordLabels } from "@/lib/contacts/labels";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
@@ -225,6 +226,7 @@ export function ReplyDialog({
             </p>
           )}
         </div>
+        <PayrollConversionOffer labels={g} variant="full" disabled={disabled} />
         {genState && !genState.ok && (
           <p className="text-danger generate-message-error">{g.generateMessageErrors[genState.errorKey]}</p>
         )}

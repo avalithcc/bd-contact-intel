@@ -16,8 +16,8 @@ import { withEmailHistory } from "@/lib/outreach/emailHistory";
 import { runGenerateOutreachMessage, type GenerateOutreachMessageResult } from "@/lib/outreach/generateMessage";
 import type { RoleGroupKey } from "@/lib/roleGroups";
 import type { Locale } from "@/lib/i18n/locales";
-import { isMessageLanguage, type MessageLanguage } from "@/lib/outreach/messageLanguage";
-import { isOutreachChannel, DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
+import { DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
+import { parsePersonMessageForm, type PersonMessageRequest } from "@/lib/outreach/personMessageForm";
 import type { PostingTextSource } from "@/lib/outreach/personNotes";
 import { loadPersonNotesLive } from "@/lib/outreach/personNotesDb";
 
@@ -29,16 +29,32 @@ export async function generatePersonOutreachMessage(
   formData: FormData,
   adSource: PostingTextSource,
 ): Promise<GenerateOutreachMessageResult> {
+  return generateForRequest(personId, parsePersonMessageForm(formData, locale), adSource);
+}
+
+/**
+ * The bulk entry point. It takes no form and no offer flag, and passes `mayOfferPayrollConversion: false` itself, so bulk generation
+ * cannot be switched into a commercial commitment by editing a caller: the offer is a one-message decision made in a dialog.
+ */
+export async function generateBulkPersonOutreachMessage(
+  personId: string,
+  locale: Locale,
+  adSource: PostingTextSource,
+): Promise<GenerateOutreachMessageResult> {
+  return generateForRequest(
+    personId,
+    { messageLanguage: locale, channel: DEFAULT_OUTREACH_CHANNEL, mayOfferPayrollConversion: false },
+    adSource,
+  );
+}
+
+async function generateForRequest(
+  personId: string,
+  request: PersonMessageRequest,
+  adSource: PostingTextSource,
+): Promise<GenerateOutreachMessageResult> {
   const me = await getCurrentBd();
-
-  const rawMessageLanguage = formData.get("messageLanguage");
-  const messageLanguage: MessageLanguage =
-    typeof rawMessageLanguage === "string" && isMessageLanguage(rawMessageLanguage)
-      ? rawMessageLanguage
-      : locale;
-
-  const rawChannel = formData.get("channel");
-  const channel = typeof rawChannel === "string" && isOutreachChannel(rawChannel) ? rawChannel : DEFAULT_OUTREACH_CHANNEL;
+  const { messageLanguage, channel, mayOfferPayrollConversion } = request;
 
   const [row] = await db.select().from(person).where(eq(person.id, personId));
   if (!row || row.mergedIntoId) return { ok: false, errorKey: "notFound" };
@@ -77,6 +93,7 @@ export async function generatePersonOutreachMessage(
     senderTitle,
     language: messageLanguage,
     channel,
+    mayOfferPayrollConversion,
   });
   // The signature is appended after generation on the one-off send path too (composeEmailBody), email only.
   // History is read HERE, not in buildPersonMessageInput (which has no DB access and never touches message content,

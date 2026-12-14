@@ -26,7 +26,7 @@ import { getContactIdsForFilters, getContactListRowsByIds } from "@/lib/contacts
 import { resolveBulkRoleVisibility } from "@/lib/contacts/bulkTargetIds";
 import { BULK_RUN_OUT_OF_TIME, runBulkGenerate } from "@/lib/contacts/bulkGenerateRun";
 import { getDictionary } from "@/lib/i18n/server";
-import { generatePersonOutreachMessage } from "@/lib/outreach/generatePersonMessage";
+import { generateBulkPersonOutreachMessage } from "@/lib/outreach/generatePersonMessage";
 import { readStoredPostingDescriptions } from "@/lib/hiring/postingDescriptionFill";
 import type { Locale } from "@/lib/i18n/locales";
 import type { GenerateOutreachMessageResult } from "@/app/(app)/outreach/actions";
@@ -90,11 +90,12 @@ export async function bulkGenerateMessagesAction(
   // postings have no stored description gets no ad text in a bulk draft (the generic email, exactly as before). The companies that
   // matter are prefilled by the daily auto run; a BD who wants the ad text for any other one drafts a single contact, and that
   // path fetches it and stores it for everyone after.
+  // Bulk never offers the payroll conversion: generateBulkPersonOutreachMessage has no parameter for it (tests/unit/personMessageForm.test.ts).
   // Sequential by design (owner decision) and deadline-budgeted: see runBulkGenerate. The clock starts here, so the reads above
   // are not charged to the budget.
   const run = await runBulkGenerate({
     ids,
-    generate: (personId) => generatePersonOutreachMessage(personId, locale, new FormData(), readStoredPostingDescriptions),
+    generate: (personId) => generateBulkPersonOutreachMessage(personId, locale, readStoredPostingDescriptions),
     skipped: BULK_RUN_OUT_OF_TIME,
   });
   const results: BulkGenerateMessageResult[] = run.map(({ id: personId, result }) => {
