@@ -1970,6 +1970,7 @@ export const en = {
       no_serviceable_market: "No live LATAM or US posting: Avalith has no market to serve there",
       invalid_model_output: "The model returned something unusable",
       banned_vocabulary: "The draft used banned vocabulary",
+      timeframe_stated: "The draft kept stating a concrete period for the payroll offer",
       language_unknown: "The person has no country, or a country outside the language lists: fill in the country to write to them",
       unmapped_market: "The person's country maps to no market, so there is no legal footer to write",
       sequence_rejected: "The Sequences rules refused to add this person (suppression, company limit or already in another sequence)",

@@ -82,8 +82,10 @@ export type GenerateOutreachMessageResult =
     }
   | {
       ok: false;
-      errorKey: "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "timeframeStated" | "runOutOfTime";
+      errorKey: GenerateOutreachErrorKey;
     };
+
+export type GenerateOutreachErrorKey = "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "timeframeStated" | "runOutOfTime";
 
 /**
  * How many extra generations a rejected subject is worth. Capped because every attempt is a paid call.

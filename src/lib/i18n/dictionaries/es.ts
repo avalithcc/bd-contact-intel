@@ -1959,6 +1959,7 @@ export const es: typeof en = {
       no_serviceable_market: "No tiene vacantes abiertas en LATAM ni en Estados Unidos: no hay mercado que Avalith pueda atender",
       invalid_model_output: "El modelo devolvió algo inutilizable",
       banned_vocabulary: "El borrador usaba vocabulario prohibido",
+      timeframe_stated: "El borrador siguió indicando un plazo concreto para la oferta de nómina",
       language_unknown: "La persona no tiene país, o su país no está en la lista de idiomas: completá el país para poder escribirle",
       unmapped_market: "El país de la persona no corresponde a ningún mercado, así que no hay pie legal que escribir",
       sequence_rejected: "Las reglas de Secuencias rechazaron sumar a esta persona (supresión, límite por empresa o ya está en otra secuencia)",
