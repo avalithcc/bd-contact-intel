@@ -497,6 +497,7 @@ export const es: typeof en = {
       generationFailed: "No se pudo generar el mensaje ahora. Probá de nuevo en un momento.",
       invalidModelOutput: "El borrador generado llegó en un formato inesperado. Probá de nuevo en un momento.",
       bannedVocabulary: "El borrador siguió usando vocabulario de proveedor que no permitimos después de varios intentos, así que se descartó. Probá de nuevo.",
+      timeframeStated: "El borrador siguió indicando un plazo concreto para la oferta de pasar a nómina, que debe quedar abierto, así que se descartó. Probá de nuevo.",
       runOutOfTime: "No se generó: la tanda se quedó sin tiempo. Seleccioná solo estos contactos, a mano, y generá de nuevo. Si volvés a usar el filtro, arranca otra vez por los mismos primeros contactos.",
     },
     generateMessageHistoryHintOne: "Tiene en cuenta 1 mensaje anterior",

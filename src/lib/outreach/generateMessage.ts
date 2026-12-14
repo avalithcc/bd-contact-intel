@@ -23,6 +23,7 @@ import { extractOutreachSignals, type OutreachSignal } from "@/lib/outreach/mess
 import { parseEmailModelOutput, parseSubjectModelOutput, capBody, MAX_BODY_CHARS, type ParsedEmailMessage } from "@/lib/outreach/emailOutputParsing";
 import { bannedTermsInBody, describeViolations, validateSubject } from "@/lib/outreach/subjectRules";
 import { repairAddressForm, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
+import { timeframeClaimsInBody } from "@/lib/outreach/payrollConversionRule";
 import { repeatsAny } from "@/lib/outreach/subjectDifference";
 import { addSpanishOpeningMarks } from "@/lib/outreach/spanishMarks";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
@@ -81,7 +82,7 @@ export type GenerateOutreachMessageResult =
     }
   | {
       ok: false;
-      errorKey: "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "runOutOfTime";
+      errorKey: "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "timeframeStated" | "runOutOfTime";
     };
 
 /**
@@ -122,7 +123,7 @@ export function subjectRuleOptions(input: BuildOutreachMessagePromptInput): { se
 async function retryUntilRulesPass(
   first: ParsedEmailMessage,
   ctx: { system: string; prompt: string; input: BuildOutreachMessagePromptInput; generate: typeof generateText },
-): Promise<ParsedEmailMessage | null> {
+): Promise<{ accepted: ParsedEmailMessage } | { refusal: "bannedVocabulary" | "timeframeStated" }> {
   const subjectOpts = subjectRuleOptions(ctx.input);
   // Both spellings: the posting company's display name and the contact's own can differ, and the body may use either.
   const bodyCompanyNames = [subjectOpts.companyName, ctx.input.contact.companyName];
@@ -138,12 +139,14 @@ async function retryUntilRulesPass(
     // slip is "el suyo" would otherwise burn a model call to be told something withSpanishMarks fixes for free on the
     // way out; what survives repairAddressForm is `usted`, and that is worth a retry because no substitution fixes it.
     const usted = ctx.input.language === "es" ? ustedMarkersInBody(repairAddressForm(current.body)) : [];
-    if (violations.length === 0 && bodyTerms.length === 0 && usted.length === 0) return withSpanishMarks(current, ctx.input.language);
+    const timeframes = statedTimeframes(current, ctx.input);
+    if (violations.length === 0 && bodyTerms.length === 0 && usted.length === 0 && timeframes.length === 0) return { accepted: withSpanishMarks(current, ctx.input.language) };
 
     const feedback = [
       violations.length ? `the subject "${current.subject}" was REJECTED because ${describeViolations(violations)}. Write a different subject that obeys every subject rule` : null,
       bodyTerms.length ? `the body was REJECTED because it used the banned vendor ${bodyTerms.length > 1 ? "terms" : "term"} ${bodyTerms.map((t) => `"${t}"`).join(", ")}. Rewrite the body without them, describing what Avalith does in plain words instead` : null,
       usted.length ? `the body was REJECTED because it addressed the reader as usted (${usted.map((t) => `"${t}"`).join(", ")}). Rewrite it addressing the reader as tú throughout, keeping everything it says` : null,
+      timeframes.length ? `the message stated a concrete timeframe (${timeframes.map((t) => `"${t}"`).join(", ")}). The period for the move to payroll must stay open: rewrite it with no number of months or any other period ("after some months"), keeping everything else` : null,
     ].filter(Boolean).join(". Also, ");
     const { text, finishReason } = await ctx.generate({
       model: OUTREACH_MODEL,
@@ -167,7 +170,16 @@ async function retryUntilRulesPass(
   const remainingBody = bannedTermsInBody(current.body, bodyCompanyNames);
   if (remainingBody.length > 0) {
     console.error(`[outreach] body still carries banned vocabulary after ${SUBJECT_RETRY_ATTEMPTS} retries, draft discarded: ${JSON.stringify(remainingBody)}`);
-    return null;
+    return { refusal: "bannedVocabulary" };
+  }
+  // A stated timeframe is REFUSED, like banned vocabulary and unlike `usted`: no substitution can remove a period from a
+  // clause without rewriting it, and nothing downstream (approval) checks this rule, so keeping the draft would ship it.
+  // See payrollConversionRule.ts. Only reachable with the payroll offer on, which is a per-draft BD click, so the
+  // automatic path's spent-signal cost described below does not apply.
+  const remainingTimeframes = statedTimeframes(current, ctx.input);
+  if (remainingTimeframes.length > 0) {
+    console.error(`[outreach] draft still states a timeframe for the payroll offer after ${SUBJECT_RETRY_ATTEMPTS} retries, draft discarded: ${JSON.stringify(remainingTimeframes)}`);
+    return { refusal: "timeframeStated" };
   }
   // A persistent usted is LOGGED AND KEPT, where persistent banned vocabulary is discarded, and the difference is
   // deliberate. On the automatic path, discarding the draft makes the consumer record a refusal - and `recordOutcome`
@@ -182,7 +194,19 @@ async function retryUntilRulesPass(
   if (remainingUsted.length > 0) {
     console.error(`[outreach] body still addresses the reader as usted after ${SUBJECT_RETRY_ATTEMPTS} retries, kept for approval to refuse: ${JSON.stringify(remainingUsted)}`);
   }
-  return withSpanishMarks(current, ctx.input.language);
+  return { accepted: withSpanishMarks(current, ctx.input.language) };
+}
+
+/**
+ * The stated periods in a draft's subject and body, ONLY when the sender enabled the payroll offer, so every other draft
+ * is untouched. Language-independent on purpose: the offer can be made in any language, unlike the usted check. The
+ * subject is checked as well because no subject rule precludes a number of months (validateSubject has no such
+ * violation; the prompt only says the subject is "not a sentence describing an offer"), and the offer instruction
+ * says to keep it out of the subject line. No footer to strip: the compliance footer is appended after generation.
+ */
+function statedTimeframes(m: ParsedEmailMessage, input: BuildOutreachMessagePromptInput): string[] {
+  if (input.mayOfferPayrollConversion !== true) return [];
+  return [...timeframeClaimsInBody(m.subject), ...timeframeClaimsInBody(m.body)];
 }
 
 /**
@@ -344,8 +368,9 @@ export async function runGenerateOutreachMessage(
 
       // The subject rule is checked, not merely requested. See subjectRules.ts for why: it was stated in the prompt for
       // weeks while 10 of the last 25 live subjects broke it. A violation costs a retry that NAMES what was broken.
-      const accepted = await retryUntilRulesPass(parsed, { system, prompt, input, generate });
-      if (!accepted) return { ok: false, errorKey: "bannedVocabulary" };
+      const outcome = await retryUntilRulesPass(parsed, { system, prompt, input, generate });
+      if ("refusal" in outcome) return { ok: false, errorKey: outcome.refusal };
+      const { accepted } = outcome;
       return {
         ok: true,
         channel: "email",
