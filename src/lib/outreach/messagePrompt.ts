@@ -344,6 +344,61 @@ function languageInstruction(channel: OutreachChannel, language: MessageLanguage
 // Spanish cleanup because only the Spanish exemplar was edited. `languageInstruction` already said "warm but not overly
 // casual"; the model copied the example over the rule, which is this file's own documented failure mode (see the
 // length-rule comment below). Mirror of the Spanish "un gusto saludarte". Pinned by tests/unit/outreachPromptTone.test.ts.
+// OPENING VARIANTS (2026-12-14). The exemplar's first sentence was cloned: 18 of 41 stored drafts opened with a research verb and
+// 25 of 41 named the open roles, because the single exemplar the model sees did exactly that, and "never reuse it verbatim" has
+// never stopped the copying. Only the OPENING sentence varies (the concession, the integrations evidence, the offer, the ask and
+// the sign-off stay byte-identical, because they carry the 90-150 / 60-100 word length and the concession). Each variant takes a
+// different stance on the same situation: the cost of context-switching, what gets deferred when the team is stretched, and
+// which work is safe to hand off. None names a role or a seniority level (the Staff/Lead fact enters in the next sentence, where
+// the concession needs it), none says or implies the ads were read, and none starts with the same word as another.
+export const EXEMPLAR_OPENINGS = {
+  es: {
+    email: [
+      "Supongo que en un equipo de Fraud como el de Affirm lo que más pesa es el cambio constante de contexto: quien decide sobre riesgo también atiende la integración que falla esa semana.",
+      "Cuando un equipo de Fraud como el de Affirm va justo de tiempo, lo primero que suele quedar para después es el trabajo con terceros, y lo que se posterga se acumula.",
+      "Hay trabajo de Fraud en Affirm que se puede delegar sin riesgo y trabajo que no: la frontera suele estar en quién responde por la decisión.",
+    ],
+    linkedin: [
+      "Supongo que en Fraud, en una empresa como Affirm, pesa mucho el cambio de contexto entre decidir y atender integraciones.",
+      "Cuando Fraud en Affirm va justo de tiempo, lo primero en postergarse suele ser el trabajo con terceros.",
+      "Hay trabajo de Fraud en Affirm que se delega sin riesgo y trabajo que no: la frontera es quién responde por la decisión.",
+    ],
+  },
+  en: {
+    email: [
+      "I'd guess that on a Fraud team like Affirm's the real cost is constant context-switching: the person making risk calls is also the one chasing whichever integration broke this week.",
+      "When a Fraud team like Affirm's is stretched, the first thing to slip is usually the work with outside providers, and whatever slips tends to pile up.",
+      "Some Fraud work at Affirm can be handed off safely and some cannot: the line usually sits at who answers for the decision.",
+    ],
+    linkedin: [
+      "I'd guess that on Fraud at Affirm the cost is context-switching between making risk calls and chasing integrations.",
+      "When Fraud at Affirm is stretched, the first thing to slip is usually the work with outside providers.",
+      "Some Fraud work at Affirm can be handed off and some cannot: the line is who answers for it.",
+    ],
+  },
+} as const;
+
+// DERIVED from the array, never a second literal: a fourth opening added without bumping a hand-written count would
+// never be selected and no test would fail. Every trio has the same length, asserted by the exemplar tests.
+export const EXEMPLAR_OPENING_COUNT = EXEMPLAR_OPENINGS.es.email.length;
+
+/**
+ * Which opening this contact sees: a plain 31-multiplier string fold over first name, last name and company name (the identity
+ * the prompt already has; BuildOutreachMessagePromptInput carries no contact id), modulo the variant count.
+ *
+ * DETERMINISTIC ON PURPOSE: never Math.random, never Date, never a module counter. tests/unit/fixtures/messagePromptGolden/
+ * exist so a prompt change cannot happen by accident, and a randomly chosen exemplar would make the rendered prompt
+ * untestable and the characterization test meaningless. Tradeoff: the same contact always gets the same opening, so a
+ * regenerate returns a comparable draft, while different contacts spread across the variants so no single opening is cloned
+ * across the whole book. The fold is NOT uniform on small inputs; it only has to separate contacts, not shuffle them well.
+ */
+export function exemplarOpeningIndex(contact: { firstName: string | null; lastName: string | null; companyName: string | null }): number {
+  const key = `${contact.firstName ?? ""}|${contact.lastName ?? ""}|${contact.companyName ?? ""}`;
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (Math.imul(h, 31) + key.charCodeAt(i)) >>> 0;
+  return h % EXEMPLAR_OPENING_COUNT;
+}
+
 // Reference style (rule-free tone exemplar at the end of the system prompt). Spanish keeps the original example,
 // which is correct for the existing Spanish callers; any other language gets an English one instead of a Spanish
 // exemplar that would pull the draft toward Spanish phrasing.
@@ -351,11 +406,15 @@ function languageInstruction(channel: OutreachChannel, language: MessageLanguage
 // SHAPE AND LENGTH of the four exemplars (2026-12-02). The old ones were the template every sent email matched: saw-your-roles,
 // we-do-X, 15-minutes, about 60 words. Rule 1 asks for 90-150 and the 32 emails sent averaged 43, so the exemplar's length was
 // followed and the rule was not. They now teach the shape of the hand-written email the owner approved as the bar: (1) an
-// observation earned by reading the ads together, (2) the concession that the profile is not something to outsource, (3) an
+// observation about what the reader is plausibly dealing with, grounded in the ads but never announcing them (2026-12-14:
+// the previous exemplar announced it, "Leí con atención las búsquedas abiertas de Affirm", and 18 of 41 stored drafts copied
+// that research verb while 25 of 41 named the open roles in the first sentence - the owner reads that as a report ABOUT him;
+// the measurement lives here, not in the prompt text, which the model pays for on every call), (2) the concession that the
+// profile is not something to outsource, (3) an
 // offer grounded in what the ads describe, (4) the same 15-minute ask. Emails sit inside 90-150 words and DMs inside 60-100
 // (pinned by tests/unit/messagePromptExemplars.test.ts), so the length is taught by the example, not only stated.
 // The Affirm detail is invented, like the Card/Fraud/Identity/Payments detail before it, and no real prospect is named.
-function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatureFollows: boolean, signOff: string, hasHeader: boolean): string {
+function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatureFollows: boolean, signOff: string, hasHeader: boolean, openingIndex: number): string {
   // The exemplar must agree with rule 11: when a signature is appended below the body, the example body ends at the closing
   // ask, because SHAPE is copied from the example even over a contradicting rule (see closingAskRule in the builder).
   // The REAL sender, never a literal. This exemplar hardcoded "Cristian Civita, COO de Avalith", and the comment two
@@ -386,18 +445,19 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   // it had copied the example, which is the lesson the paragraph above already states. The fix is BOTH ends: the rule
   // is stated (ADDRESS_FORM_INSTRUCTION) and checked (addressFormRule.ts), and the exemplar now passes it.
   // "cada una con sus propias APIs" is deliberately untouched: that "sus" belongs to the integrations, not the reader.
+  const o = EXEMPLAR_OPENINGS[language === "es" ? "es" : "en"][isEmail ? "email" : "linkedin"][openingIndex];
   if (language === "es") {
     return isEmail
       ? `Reference style (do not copy verbatim, tone example only, in Spanish, for a FIRST email with no prior history):
-{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\nLeí con atención las búsquedas abiertas de Affirm, en particular la de Fraud. Todas son Staff o Lead, y varias aclaran que el rol es práctico, no de gestión de personas. Más que sumar manos, parece una búsqueda de dueños técnicos, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nLo que sí aparece en las descripciones es otra cosa: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Ese es un frente definido sobre el que un equipo dedicado de Avalith, con ingenieros senior integrados al tuyo, podría trabajar mientras tus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
+{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\n${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nAparte hay un trabajo bien acotado: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Es un alcance definido en el que un equipo dedicado de Avalith, con ingenieros senior integrados al tuyo, podría avanzar mientras tus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
       : `Reference style (do not copy verbatim, this is a tone example only, in Spanish, for a FIRST outreach with no prior history):
-"Hola Gonzalo, un gusto saludarte. Soy ${signOff}. Leí las búsquedas abiertas de Affirm, en particular la de Fraud: todas son Staff o Lead y varias aclaran que el rol es práctico, no de gestión. Es una búsqueda de dueños técnicos, no se terceriza, así que no te voy a proponer eso. Lo que las descripciones sí mencionan son integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades: un frente definido en el que un equipo dedicado nuestro podría trabajar. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
+"Hola Gonzalo, un gusto saludarte. Soy ${signOff}. ${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead y ese perfil no se terceriza, así que no te voy a proponer eso. Aparte hay un trabajo acotado: integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades. Es un alcance definido en el que un equipo dedicado nuestro podría avanzar. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
   }
   return isEmail
     ? `Reference style (do not copy verbatim, tone example only, in English, for a FIRST email with no prior history):
-{"subject": "${subject.en}", "body": "Hi Gonzalo,\\n\\nI read Affirm's open searches closely, the Fraud one in particular. Every one is Staff or Lead level, and several say outright that the role is hands-on rather than people management. That is less a search for extra hands than for technical owners, and that profile is not something you outsource, so I am not going to propose it.\\n\\nWhat the descriptions do keep returning to is something different: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined workstream a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
+{"subject": "${subject.en}", "body": "Hi Gonzalo,\\n\\n${o} Making the risk calls takes Staff- or Lead-level judgment, hands-on rather than managerial, and that kind of owner is not something you outsource, so I am not going to propose it.\\n\\nSeparately there is a well-bounded piece of work: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined scope a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
     : `Reference style (do not copy verbatim, this is a tone example only, in English, for a FIRST outreach with no prior history):
-"Hi Gonzalo, good to meet you. I'm ${signOff}. I read Affirm's open roles, the Fraud one in particular: all are Staff or Lead level and several say the role is hands-on, not management. That is a search for technical owners, which is not something you outsource, so I won't pitch that. What the ads do keep mentioning is integrations with processors and identity providers, each with its own APIs and quirks: a defined workstream a dedicated team of ours could work on. Open to a 15-minute chat next week?"`;
+"Hi Gonzalo, good to meet you. I'm ${signOff}. ${o} Making the risk calls takes Staff- or Lead-level judgment, hands-on rather than managerial, and that kind of owner is not something you outsource, so I won't pitch that. Separately there is a bounded piece of work: integrations with processors and identity providers, each with its own APIs and quirks. That is a defined scope a dedicated team of ours could work on. Open to a 15-minute chat next week?"`;
 }
 
 // The subject decides whether the email is opened. FORMAT, owner decision of 2026-12-03: every subject is
@@ -507,7 +567,7 @@ export function buildOutreachMessagePrompt(
     ? "Do NOT sign off. Do not write any closing name, title or company line, and do not add a closing salutation such as \"Saludos\" or \"Best regards\": the sender's signature block is appended automatically below the body, so a name line would duplicate it. End the body with the closing ask."
     : `Sign off with the sender's name only: "${signOff}". Do not add a generic closing line like "Saludos" beyond the name itself if the reference style doesn't need it.`;
 
-  const referenceStyle = referenceStyleFor(isEmail, language, omitSignOff, signOff, hasHeader);
+  const referenceStyle = referenceStyleFor(isEmail, language, omitSignOff, signOff, hasHeader, exemplarOpeningIndex(contact));
 
   const rejected = (subjectOnly?.rejectedSubjects ?? []).map((x) => x.trim()).filter((x) => x !== "");
 
@@ -517,7 +577,7 @@ You write ${isReminder ? "short, peer-to-peer follow-up emails that continue an 
 1. ${lengthRule}
 2. Language and tone: ${languageInstruction(channel, language)}
 3. ${goalRule}
-4. Open with ONE concrete hook. When a "Research notes" section is given below, the hook comes from a specific detail or pattern in what those job ads actually say, not from the fact that roles are open. A pattern across SEVERAL ads (what they share, what they all stress, what they leave out) is stronger than one ad's detail, because it shows the ads were read together; use it when the notes allow. The postings data (top areas being hired for, and where — LATAM, US, or elsewhere) is the FALLBACK, used only when there are no Research notes. If neither is given, skip this and speak generally instead. Derive the hook ONLY from that data, never from assumption. ONE hook, never a catalogue. Naming the roles is allowed ONLY as the evidence for a single shared pattern, and only inside one clause — shape only, never reused verbatim: "all of the open roles use the same word" is one hook, because the roles are there to prove the pattern. Giving each role its own clause, or listing what they are hiring for, reads like their job board instead of a line written to them. The same limit applies to the areas being hired for: the BODY names the one the hook rests on, never the whole set. The SUBJECT is governed by rule 12 instead, which requires it to name what they are hiring for. CONCESSION, only when earned: if the ads show the roles are senior, owner-level or explicitly hands-on (Staff, Lead, Principal, "hands-on, not people management"), say plainly that this profile is not something to outsource and that you are not proposing it, then offer the work the ads describe as a defined workstream. If the ads do NOT show that (mid-level, support, or levels not stated), SKIP the concession entirely: never say a profile "cannot be outsourced" or "is not outsourced", because Avalith embeds senior engineers for exactly that work, and go straight to how Avalith helps. Describe the offer in Avalith's own terms (a dedicated team on a defined workstream, or senior engineers embedded in their team); never promise to take over, absorb or deliver the scope of their systems.
+4. Open with ONE concrete hook. When a "Research notes" section is given below, the hook comes from a specific detail or pattern in what those job ads actually say, not from the fact that roles are open. A pattern across SEVERAL ads (what they share, what they all stress, what they leave out) is stronger than one ad's detail; use it when the notes allow. FORM of the hook: the ads are the evidence, never the announcement. Do not say or imply that the ads were read, do not open with a research verb (saw, read, noticed, reviewed), and do not open by naming what they are hiring for. Lead from what the reader is plausibly dealing with, as an inference a peer could reasonably make, and let the ad detail enter as the evidence for it, inside that situation. Word that opening yourself: NO phrase for it is given here, and the openings in the reference style are shape only. The postings data (top areas being hired for, and where — LATAM, US, or elsewhere) is the FALLBACK, used only when there are no Research notes. If neither is given, skip this and speak generally instead. Derive the hook ONLY from that data, never from assumption. ONE hook, never a catalogue. Naming the roles is allowed ONLY as the evidence for a single shared pattern, and only inside one clause — shape only, never reused verbatim: "all of the open roles use the same word" is one hook, because the roles are there to prove the pattern. Giving each role its own clause, or listing what they are hiring for, reads like their job board instead of a line written to them. The same limit applies to the areas being hired for: the BODY names the one the hook rests on, never the whole set. The SUBJECT is governed by rule 12 instead, which requires it to name what they are hiring for. CONCESSION, only when earned: if the ads show the roles are senior, owner-level or explicitly hands-on (Staff, Lead, Principal, "hands-on, not people management"), say plainly that this profile is not something to outsource and that you are not proposing it, then offer the work the ads describe as a defined workstream. If the ads do NOT show that (mid-level, support, or levels not stated), SKIP the concession entirely: never say a profile "cannot be outsourced" or "is not outsourced", because Avalith embeds senior engineers for exactly that work, and go straight to how Avalith helps. Describe the offer in Avalith's own terms (a dedicated team on a defined workstream, or senior engineers embedded in their team); never promise to take over, absorb or deliver the scope of their systems.
 5. Explain briefly, in one line, how Avalith helps, in plain words, senior-only: a dedicated team on a defined workstream, or senior engineers embedded in their team. Never use a product label for it. Use ONLY the facts listed under "Avalith — company facts" below — never invent a client, a number, or a capability not listed there.
    - The US-aligned timezone fact is a selling point ONLY to a company that hires in the US. Mention it when the postings data shows US hiring, exactly as rule 8 treats the Miami office. If the postings data shows only LATAM hiring, or there is NO postings data at all, do NOT mention timezones: to a company already in this region it says nothing, and we do not know what it would be aligned to.
    - With no postings data, lead instead with what holds regardless: senior engineers embedded within days. The LATAM offices and the regional clients in the facts list are available if one genuinely fits; never stretch for them.

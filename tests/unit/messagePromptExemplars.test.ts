@@ -5,9 +5,9 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
+import { buildOutreachMessagePrompt, exemplarOpeningIndex, EXEMPLAR_OPENING_COUNT, EXEMPLAR_OPENINGS, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
 import { subjectRuleOptions } from "@/lib/outreach/generateMessage";
-import { SUBJECT_HEADER_PREFIX, bannedTermsInBody, bannedVocabularyPromptLine, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
+import { SUBJECT_HEADER_PREFIX, normalizeSubject, bannedTermsInBody, bannedVocabularyPromptLine, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
 import { ADDRESS_FORM_INSTRUCTION, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { CASES } from "./fixtures/messagePromptCases";
 
@@ -15,9 +15,23 @@ const BASE = CASES["email-es-cold"];
 const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
 const render = (over: Partial<BuildOutreachMessagePromptInput>) => buildOutreachMessagePrompt({ ...BASE, ...over });
 
-/** The exemplar body as the model sees it: parsed from the JSON for an email, unquoted for a DM. */
-function exemplar(language: "es" | "en", channel: "email" | "linkedin", signatureFollows: boolean) {
-  const system = render({ language, channel, signatureFollows }).system;
+const VARIANTS = Array.from({ length: EXEMPLAR_OPENING_COUNT }, (_, i) => i);
+
+/**
+ * A contact whose identity selects opening `variant`, found through the REAL selector (exemplarOpeningIndex) so the fixture can
+ * never drift from production. The company stays Affirm: the exemplar subject branch depends on it.
+ */
+function contactForVariant(variant: number): BuildOutreachMessagePromptInput["contact"] {
+  for (let i = 0; i < 500; i++) {
+    const contact = { ...BASE.contact, firstName: `Probe${i}`, lastName: "Tester" };
+    if (exemplarOpeningIndex(contact) === variant) return contact;
+  }
+  throw new Error(`no probe contact selects variant ${variant}`);
+}
+
+/** The exemplar body as the model sees it: parsed from the JSON for an email, unquoted for a DM. `variant` picks the opening. */
+function exemplar(language: "es" | "en", channel: "email" | "linkedin", signatureFollows: boolean, variant?: number) {
+  const system = render({ language, channel, signatureFollows, ...(variant === undefined ? {} : { contact: contactForVariant(variant) }) }).system;
   const block = system.split("Reference style")[1].split("\n").slice(1).join("\n").trim();
   if (channel === "email") {
     const parsed = JSON.parse(block) as { subject: string; body: string };
@@ -30,24 +44,25 @@ const BANDS = { email: [90, 150], linkedin: [60, 100] } as const;
 
 for (const language of ["es", "en"] as const) {
   for (const channel of ["email", "linkedin"] as const) {
+   for (const variant of VARIANTS) {
     // Mutation: shrinking an exemplar back to the old ~60-word template (or bloating it). With a signature the body ends at the ask.
-    test(`the ${language} ${channel} exemplar is inside its word band, so its length teaches the length`, () => {
+    test(`the ${language} ${channel} exemplar variant ${variant} is inside its word band, so its length teaches the length`, () => {
       const [min, max] = BANDS[channel];
       for (const signatureFollows of channel === "email" ? [true, false] : [false]) {
-        const n = words(exemplar(language, channel, signatureFollows).text);
-        assert.ok(n >= min && n <= max, `${language} ${channel} signatureFollows=${signatureFollows}: ${n} words, want ${min}-${max}`);
+        const n = words(exemplar(language, channel, signatureFollows, variant).text);
+        assert.ok(n >= min && n <= max, `${language} ${channel} v${variant} signatureFollows=${signatureFollows}: ${n} words, want ${min}-${max}`);
       }
     });
 
     // Mutation: dropping the Affirm anchor from an exemplar. Deliberately not a deny list of real companies: a hand-picked
     // list is a stale snapshot, and a data-driven one would couple this suite to the database.
-    test(`the ${language} ${channel} exemplar is anchored on Affirm`, () => {
-      assert.match(exemplar(language, channel, false).text, /Affirm/);
+    test(`the ${language} ${channel} exemplar variant ${variant} is anchored on Affirm`, () => {
+      assert.match(exemplar(language, channel, false, variant).text, /Affirm/);
     });
 
     // Mutation: reverting to the saw-your-roles / we-do-X template with no concession.
-    test(`the ${language} ${channel} exemplar carries the concession, not the old template`, () => {
-      const { text } = exemplar(language, channel, false);
+    test(`the ${language} ${channel} exemplar variant ${variant} carries the concession, not the old template`, () => {
+      const { text } = exemplar(language, channel, false, variant);
       // Both halves of the concession: the not-outsourceable claim AND the refusal to pitch it.
       const [claim, refusal] = language === "es" ? [/no se terceriza/, /no (te )?voy a proponer/] : [/not something you outsource/, /(not going to|won't) (propose|pitch) it|won't pitch that/];
       assert.match(text, claim);
@@ -58,16 +73,17 @@ for (const language of ["es", "en"] as const) {
     });
 
     // Mutation: dropping the 15-minute figure that closingAskRule states.
-    test(`the ${language} ${channel} exemplar's ask is the 15-minute one`, () => {
-      assert.match(exemplar(language, channel, false).text, /15[- ]minut/);
+    test(`the ${language} ${channel} exemplar variant ${variant}'s ask is the 15-minute one`, () => {
+      assert.match(exemplar(language, channel, false, variant).text, /15[- ]minut/);
     });
+   }
   }
 }
 
 // Mutation: a Spanish closing ask that is not conditional or loses its opening mark (the lesson in referenceStyleFor).
 test("every Spanish exemplar variant keeps the conditional with its opening question mark", () => {
   for (const [channel, signatureFollows] of [["email", true], ["email", false], ["linkedin", false]] as const) {
-    assert.match(exemplar("es", channel, signatureFollows).text, /¿Tendrías 15 minutos/);
+    for (const variant of VARIANTS) assert.match(exemplar("es", channel, signatureFollows, variant).text, /¿Tendrías 15 minutos/);
   }
 });
 
@@ -78,9 +94,12 @@ test("every Spanish exemplar variant keeps the conditional with its opening ques
 // keep passing: that "sus" belongs to the integrations, which is why the marker list excludes it (addressFormRule.ts).
 test("every Spanish exemplar addresses the reader as tú only, so the example cannot teach the mix", () => {
   for (const [channel, signatureFollows] of [["email", true], ["email", false], ["linkedin", false]] as const) {
-    const { text } = exemplar("es", channel, signatureFollows);
-    assert.deepEqual(ustedMarkersInBody(text), [], `the es ${channel} exemplar addresses the reader as usted`);
-    assert.match(text, /proponerte|te voy a proponer/, "the tú side of the exemplar is what makes a stray usted a MIX");
+    for (const variant of VARIANTS) {
+      const { text } = exemplar("es", channel, signatureFollows, variant);
+      assert.deepEqual(ustedMarkersInBody(text), [], `the es ${channel} v${variant} exemplar addresses the reader as usted`);
+      assert.doesNotMatch(text, /\b(precis[aá]s|ten[eé]s|pod[eé]s|quer[eé]s|sab[eé]s)\b/i, `voseo in the es ${channel} v${variant} exemplar`);
+      assert.match(text, /proponerte|te voy a proponer/, "the tú side of the exemplar is what makes a stray usted a MIX");
+    }
   }
 });
 
@@ -96,9 +115,11 @@ test("the Spanish rules state the address form on both channels, and the English
 // Mutation: a sign-off left on the exemplar while a signature follows (every BD's draft signed as the owner).
 test("with a signature following, no email exemplar contains the sender's sign-off and each ends at the closing ask", () => {
   for (const language of ["es", "en"] as const) {
-    const { text } = exemplar(language, "email", true);
-    assert.ok(!text.includes("Cristian Civita"), "sign-off name leaked into the exemplar");
-    assert.match(text, /\?$/);
+    for (const variant of VARIANTS) {
+      const { text } = exemplar(language, "email", true, variant);
+      assert.ok(!text.includes("Cristian Civita"), "sign-off name leaked into the exemplar");
+      assert.match(text, /\?$/);
+    }
   }
 });
 
@@ -106,9 +127,11 @@ test("with a signature following, no email exemplar contains the sender's sign-o
 // decision 2026-12-03: the header is mandatory, so the exemplar must carry it and nothing after it may name Avalith.
 test("every exemplar subject carries the header and names Avalith nowhere after it", () => {
   for (const language of ["es", "en"] as const) {
-    const { subject } = exemplar(language, "email", true);
+    for (const variant of VARIANTS) {
+    const { subject } = exemplar(language, "email", true, variant);
     assert.ok(subject.startsWith(SUBJECT_HEADER_PREFIX), `exemplar subject lost the header: ${subject}`);
     assert.ok(!/avalith/i.test(subject.slice(SUBJECT_HEADER_PREFIX.length)), `exemplar names Avalith after the header: ${subject}`);
+    }
   }
 });
 
@@ -214,14 +237,16 @@ for (const { branch, contactCompanyName } of BRANCHES) {
 // Fraud, Identity and Payments" (a count AND the whole set), or naming a second area.
 for (const language of ["es", "en"] as const) {
   for (const channel of ["email", "linkedin"] as const) {
-    test(`the ${language} ${channel} exemplar body names no count of ads and exactly one area`, () => {
-      const { text } = exemplar(language, channel, false);
+    test(`the ${language} ${channel} exemplar body names no count of ads and exactly one area, in every variant`, () => {
+     for (const variant of VARIANTS) {
+      const { text } = exemplar(language, channel, false, variant);
       // The 15-minute ask is the one figure rule 9 owns, so it is removed before looking for any other digit or number word.
       const withoutAsk = text.replace(/15[- ]minut(os|e)?/gi, "");
       assert.doesNotMatch(withoutAsk, /\d/, `a digit in the ${language} ${channel} exemplar is a fact the model will copy`);
       assert.doesNotMatch(withoutAsk, /\b(dos|tres|cuatro|cinco|seis|two|three|four|five|six)\b/i, "a spelled-out count in the exemplar body");
       const areas = ["Card", "Fraud", "Identity", "Payments"].filter((a) => new RegExp(`\\b${a}\\b`).test(text));
-      assert.deepEqual(areas, ["Fraud"], "the body must name the ONE area the hook rests on");
+      assert.deepEqual(areas, ["Fraud"], `v${variant}: the body must name the ONE area the hook rests on`);
+     }
     });
   }
 }
@@ -266,3 +291,134 @@ for (const name of Object.keys(CASES)) {
     assert.deepEqual(bannedTermsInBody(remaining), []);
   });
 }
+
+// 2026-12-14: over the 45 stored Spanish drafts, 18 of 41 openings started with a research verb and 25 of 41 named the open
+// roles in the first sentence. The exemplar opened "Leí con atención las búsquedas abiertas de Affirm" and the model copied it.
+// The exemplar's OPENING now varies per contact (three variants per channel and language), and every invariant below runs over
+// ALL of them: a test anchored on one variant let the Staff/Lead opening through while four exemplars had changed.
+
+/**
+ * The opening sentence of an exemplar body: for an email the first sentence after the greeting line, for a DM the first one
+ * after the greeting and the self-introduction ("Hola Gonzalo, un gusto saludarte." / "Soy X.").
+ */
+function openingSentence(language: "es" | "en", channel: "email" | "linkedin", variant: number, signatureFollows = false): string {
+  const { text } = exemplar(language, channel, signatureFollows, variant);
+  const sentences = (channel === "email" ? text.replace(/^(Hola|Hi) [^\n]*,\s*/, "") : text).split(/(?<=[.?!])\s/);
+  return channel === "email" ? sentences[0] : sentences[2];
+}
+
+// Research verbs matched ANYWHERE in the sentence (accent-stripped, lower-cased by normalizeSubject), so "Imagino que, viendo
+// los avisos..." and "Estuve revisando" cannot slip past an anchored test.
+const RESEARCH_VERBS = new RegExp(
+  [
+    "\\b(vi|vimos|veo|vemos|viendo|visto|lei|leimos|leyendo|leido|lectura|note|notamos|noto|notando|observe|observamos|observando)\\b",
+    "\\b(revis\\w*|mire|mirando|miramos|descubri|descubrimos|encontre|encontramos|analice|analizamos|analizando|repase|repasamos|repasando)\\b",
+    // `tope` is the stem that actually occurs ("me topé con"); `tropece` is a different verb and never appears here.
+    "\\bllamo la atencion\\b|\\bme llamaron la atencion\\b|\\bacabo de leer\\b|\\bestuve (revisando|mirando|leyendo)\\b|\\bme (tope|fije)\\b|\\bechando un vistazo\\b|\\bal ver\\b|\\bhojeando\\b|\\binvestigue\\b|\\bexplore\\b|\\bme entere\\b",
+    "\\b(saw|see|seeing|seen|read|reading|noticed|notice|noticing|reviewed|reviewing|review|looked|looking|spotted|spotting|came across|went through|found|discovered|analy[sz]ed|studied|brows(ed|ing)|scann(ed|ing)|stumbled|digging|checking out|took a look)\\b",
+    "\\bcaught my (eye|attention)\\b|\\bjust (read|saw)\\b",
+  ].join("|"),
+);
+
+// The role / title / seniority vocabulary of the first sentence. The old test checked only busqueda/vacante/rol/posicion and the
+// Staff/Lead opening passed it.
+const ROLE_AND_LEVEL = new RegExp(
+  [
+    "\\b(busqueda|busquedas|vacante|vacantes|rol|roles|posicion|posiciones|puesto|puestos|perfil|perfiles|aviso|avisos|oferta|ofertas|contratan|contratando|contratacion|contrataciones)\\b",
+    "\\b(staff|lead|principal|senior|sr|junior|jr|seniority|nivel)\\b",
+    "\\b(job|jobs|ads?|postings?|openings?|vacanc(y|ies)|roles?|positions?|titles?|hiring|hire|hires|hired|recruiting|level)\\b",
+  ].join("|"),
+);
+
+for (const language of ["es", "en"] as const) {
+  for (const channel of ["email", "linkedin"] as const) {
+    for (const variant of VARIANTS) {
+      // Mutation: restoring "Leí con atención las búsquedas..." / "Estuve revisando" / "Imagino que, viendo los avisos" in any variant.
+      test(`the ${language} ${channel} opening variant ${variant} has no research verb anywhere in its first sentence`, () => {
+        const first = normalizeSubject(openingSentence(language, channel, variant));
+        assert.doesNotMatch(first, RESEARCH_VERBS, `research-verb opening: ${first}`);
+      });
+
+      // Mutation: restoring "dueños técnicos de nivel Staff o Lead" (or any role, title or seniority level) into the opening.
+      test(`the ${language} ${channel} opening variant ${variant} names no role, title or seniority level`, () => {
+        const first = normalizeSubject(openingSentence(language, channel, variant));
+        assert.doesNotMatch(first, ROLE_AND_LEVEL, `names the roles or level first: ${first}`);
+      });
+
+      // Mutation: satisfying the two tests above by deleting the ad-derived hook altogether.
+      test(`the ${language} ${channel} exemplar variant ${variant} still carries the ad-derived integrations workstream and the level, later in the body`, () => {
+        for (const signatureFollows of channel === "email" ? [true, false] : [false]) {
+          const { text } = exemplar(language, channel, signatureFollows, variant);
+          assert.match(text, language === "es" ? /integraciones con procesadores/ : /integrations with processors/);
+          assert.match(text, /APIs/);
+          assert.match(text, /Staff/, "the level the concession needs must still appear after the opening");
+        }
+      });
+    }
+
+    // Mutation: making two variants identical, or three rewordings that begin the same way.
+    test(`the three ${language} ${channel} opening variants are pairwise distinct and share no first three words`, () => {
+      const firsts = VARIANTS.map((v) => openingSentence(language, channel, v));
+      const leading = firsts.map((f) => normalizeSubject(f).split(/\s+/).slice(0, 3).join(" "));
+      assert.equal(new Set(firsts.map(normalizeSubject)).size, EXEMPLAR_OPENING_COUNT, `duplicate opening: ${firsts.join(" | ")}`);
+      assert.equal(new Set(leading).size, EXEMPLAR_OPENING_COUNT, `two openings share their first three words: ${leading.join(" | ")}`);
+      assert.deepEqual(firsts, EXEMPLAR_OPENINGS[language][channel].slice(), "the rendered openings must be the ones the producer exports");
+    });
+  }
+}
+
+// Mutation: Math.random / a counter / Date in the selector, or an index that ignores the identity. The goldens pin one variant
+// only because the choice is a pure function of the contact.
+test("the opening is chosen deterministically from the contact: same identity, same opening; different identities spread", () => {
+  const a = { ...BASE.contact, firstName: "Ana", lastName: "Gomez", companyName: "Affirm" };
+  const first = render({ contact: a }).system;
+  assert.equal(render({ contact: { ...a } }).system, first, "the same identity rendered two different prompts");
+  assert.equal(exemplarOpeningIndex(a), exemplarOpeningIndex({ ...a }));
+  const seen = new Set<number>();
+  for (let i = 0; i < 60; i++) seen.add(exemplarOpeningIndex({ ...a, firstName: `Name${i}` }));
+  assert.equal(seen.size, EXEMPLAR_OPENING_COUNT, "different identities must reach every variant");
+  // EVERY field is probed on its own. Varying only firstName let a selector that ignores lastName or companyName pass,
+  // and such a selector collapses two different contacts at two different companies onto the same opening.
+  for (const field of ["firstName", "lastName", "companyName"] as const) {
+    const byField = new Set<number>();
+    for (let i = 0; i < 60; i++) byField.add(exemplarOpeningIndex({ ...a, [field]: `Value${i}` }));
+    assert.ok(byField.size > 1, `the selector ignores ${field}: 60 different values all chose one opening`);
+  }
+  const systems = new Set(VARIANTS.map((v) => render({ contact: contactForVariant(v) }).system));
+  assert.equal(systems.size, EXEMPLAR_OPENING_COUNT, "different variants must render different prompts");
+  // Absent identity fields are a valid input and must still pick a variant.
+  const idx = exemplarOpeningIndex({ firstName: null, lastName: null, companyName: null });
+  assert.ok(Number.isInteger(idx) && idx >= 0 && idx < EXEMPLAR_OPENING_COUNT);
+});
+
+/**
+ * The trap the first rewrite of this exemplar fell into: it replaced "Leí las búsquedas" with "Imagino que" in BOTH
+ * paragraphs and rule 4 quoted the phrase as the register to use, so the rendered prompt said it three times. That
+ * swaps one clone for another - every draft would have opened "Imagino que, en un equipo de X...". The exemplar may
+ * demonstrate the stance ONCE; the words are the model's to choose, which is why rule 4 now gives no phrase at all.
+ *
+ * Mutation: adding a second inference opener to any exemplar, or quoting one in a rule.
+ */
+test("no opening sentence is quoted in the rules, so the shape cannot become the next template", () => {
+  // Counting one hedge word ("imagino") went vacuous the moment the variants stopped using it: zero occurrences passed
+  // an assertion meant to catch three. This reads what is actually shipped instead - every opening the model can be
+  // shown - so it keeps failing for the real recurrence whatever phrase the next exemplar reaches for.
+  for (const name of Object.keys(CASES)) {
+    const { system } = buildOutreachMessagePrompt(CASES[name]);
+    // Cut the exemplar off FIRST. The reference style sits after rule 14, so a plain "every numbered block" split keeps
+    // it inside the last rule and the assertion then fails on the exemplar quoting itself.
+    const beforeExemplar = system.split("Reference style")[0]!;
+    assert.ok(beforeExemplar.length < system.length, "the reference-style section was not found, so this test reads nothing");
+    const rules = beforeExemplar.split(/\n(?=\d{1,2}\. )/).filter((block) => /^\d{1,2}\. /.test(block)).join("\n");
+    for (const channel of ["email", "linkedin"] as const) {
+      for (const language of ["es", "en"] as const) {
+        for (const opening of EXEMPLAR_OPENINGS[language][channel]) {
+          assert.ok(!rules.includes(opening), `the ${language} ${channel} opening is quoted inside a rule of the ${name} prompt`);
+          // Not even its opening clause: a rule that names the words is what made the first attempt clone itself.
+          const clause = opening.split(/[,:]/)[0]!;
+          assert.ok(clause.length < 12 || !rules.includes(clause), `a rule of the ${name} prompt quotes the ${language} ${channel} opening clause "${clause}"`);
+        }
+      }
+    }
+  }
+});
