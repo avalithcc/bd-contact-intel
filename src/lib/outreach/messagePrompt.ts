@@ -4,6 +4,7 @@ import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { OutreachChannel } from "@/lib/outreach/channel";
 import { SUBJECT_HEADER_PREFIX, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_NO_HEADER_TARGET_MIN_CHARS, SUBJECT_TOPIC_TARGET_MIN_CHARS, bannedVocabularyPromptLine, subjectHeaderCeiling, subjectTopicBudget } from "@/lib/outreach/subjectRules";
 import { ADDRESS_FORM_INSTRUCTION } from "@/lib/outreach/addressFormRule";
+import { closingTextFor } from "@/lib/outreach/closingRule";
 import { PAYROLL_CONVERSION_FACT, PAYROLL_CONVERSION_INSTRUCTION } from "@/lib/outreach/payrollConversionRule";
 import { registerInstruction, type SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 
@@ -457,11 +458,14 @@ export function exemplarOpeningIndex(contact: { firstName: string | null; lastNa
 // The Affirm detail is invented, like the Card/Fraud/Identity/Payments detail before it, and no real prospect is named.
 function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatureFollows: boolean, signOff: string, hasHeader: boolean, openingIndex: number, register: SpanishRegister): string {
   // The exemplar must agree with rule 11: when a signature is appended below the body, the example body ends at the closing
-  // ask, because SHAPE is copied from the example even over a contradicting rule (see closingAskRule in the builder).
+  // salutation (closingRule.ts), because SHAPE is copied from the example even over a contradicting rule (see closingAskRule in the builder).
   // The REAL sender, never a literal. This exemplar hardcoded "Cristian Civita, COO de Avalith", and the comment two
   // lines up says shape is copied even over a contradicting rule - so every BD's draft signed as the owner. Macarena
   // reported it on her first sequence: 1 draft, caught before it was sent.
   const sign = signatureFollows ? "" : `\\n\\n${signOff}`;
+  // The EMAIL exemplars end with the closing, built from the same constant rule 11 reads. The language of the exemplar
+  // (es, else en) is the language it is written in, not the requested one: the pt prompt shows the English exemplar.
+  const closing = closingTextFor(language === "es" ? "es" : "en").replace(/\n/g, "\\n");
   // The exemplar SUBJECT must pass the subject rule rendered next to it, in the branch that rule is in. A contact with no
   // company on file gets SUBJECT_RULE_NO_COMPANY ("NEVER name Avalith, never invent a company name"), and showing it
   // "Avalith <-> Affirm: ..." taught the model to break that rule on 5,814 of 27,601 production persons. `hasHeader` is
@@ -503,13 +507,13 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   if (language === "es") {
     return isEmail
       ? `Reference style (do not copy verbatim, tone example only, in Spanish, for a FIRST email with no prior history):
-{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\n${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nAparte hay un trabajo bien acotado: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Es un alcance definido en el que un equipo dedicado de Avalith, con ingenieros senior integrados al tuyo, podría avanzar mientras tus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n${ask} 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
+{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\n${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nAparte hay un trabajo bien acotado: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Es un alcance definido en el que un equipo dedicado de Avalith, con ingenieros senior integrados al tuyo, podría avanzar mientras tus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n${ask} 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?\\n\\n${closing}${sign}"}`
       : `Reference style (do not copy verbatim, this is a tone example only, in Spanish, for a FIRST outreach with no prior history):
 "Hola Gonzalo, un gusto saludarte. Soy ${signOff}. ${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead y ese perfil no se terceriza, así que no te voy a proponer eso. Aparte hay un trabajo acotado: integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades. Es un alcance definido en el que un equipo dedicado nuestro podría avanzar. ${ask} 15 minutos la semana próxima para conversar?"`;
   }
   return isEmail
     ? `Reference style (do not copy verbatim, tone example only, in English, for a FIRST email with no prior history):
-{"subject": "${subject.en}", "body": "Hi Gonzalo,\\n\\n${o} Making the risk calls takes Staff- or Lead-level judgment, hands-on rather than managerial, and that kind of owner is not something you outsource, so I am not going to propose it.\\n\\nSeparately there is a well-bounded piece of work: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined scope a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?${sign}"}`
+{"subject": "${subject.en}", "body": "Hi Gonzalo,\\n\\n${o} Making the risk calls takes Staff- or Lead-level judgment, hands-on rather than managerial, and that kind of owner is not something you outsource, so I am not going to propose it.\\n\\nSeparately there is a well-bounded piece of work: integrations with processors, card networks and identity-verification providers, each with its own APIs, formats and quirks. That is a defined scope a dedicated Avalith team of senior engineers, embedded alongside yours, could work on while your Staff engineers stay on what only they can solve.\\n\\nWould a 15-minute call next week make sense?\\n\\n${closing}${sign}"}`
     : `Reference style (do not copy verbatim, this is a tone example only, in English, for a FIRST outreach with no prior history):
 "Hi Gonzalo, good to meet you. I'm ${signOff}. ${o} Making the risk calls takes Staff- or Lead-level judgment, hands-on rather than managerial, and that kind of owner is not something you outsource, so I won't pitch that. Separately there is a bounded piece of work: integrations with processors and identity providers, each with its own APIs and quirks. That is a defined scope a dedicated team of ours could work on. Open to a 15-minute chat next week?"`;
 }
@@ -553,6 +557,18 @@ const SUBJECT_RULE_NO_COMPANY = [
 ].join("\n   - ");
 
 
+/**
+ * The EXACT sign-off line the prompt hands the model: "Name, Title", or the name alone when no title is on file.
+ *
+ * Exported because the generation exit needs the same string to decide WHERE the closing goes. When a BD has no
+ * signature, rule 11 asks for the closing and THEN this line; a model that writes the name but forgets the closing
+ * would otherwise get the closing appended below its own sign-off (closingRule.ts, repairClosing). One function, so the
+ * line the model is told to write and the line the repair looks for cannot drift into two different strings.
+ */
+export function senderSignOff(senderName: string, senderTitle?: string | null): string {
+  return senderTitle ? `${senderName}, ${senderTitle}` : senderName;
+}
+
 export function buildOutreachMessagePrompt(
   input: BuildOutreachMessagePromptInput,
 ): OutreachMessagePrompt {
@@ -587,7 +603,7 @@ export function buildOutreachMessagePrompt(
     ? `- First name: ${firstName}\n- Full name: ${fullName}`
     : "- Name: not on file. Open without a name in the greeting rather than inventing one or writing a placeholder.";
   const roleLabel = contact.roleGroup ? ROLE_GROUP_LABELS[contact.roleGroup] : "unknown";
-  const signOff = senderTitle ? `${senderName}, ${senderTitle}` : senderName;
+  const signOff = senderSignOff(senderName, senderTitle);
   const historyText = summarizeHistory(history);
   const hasHistory = historyText !== null;
   const notesText = summarizeNotes(notes);
@@ -624,11 +640,22 @@ export function buildOutreachMessagePrompt(
       ? `Return ONLY a JSON object with exactly ONE string field, "subject" — no markdown, no code fences, no preamble or explanation outside the JSON, and no "body" field. The body is ALREADY WRITTEN and appears at the end of this prompt; it will be sent exactly as it stands. Write a subject that fits THAT body: never promise something it does not say.\n   ${subjectRule}`
       // "body" is described BEFORE the subject sub-bullets: a trailing clause after a bullet list reads as part of the
       // last bullet, which would attach the body's plain-text rule to the subject's shape examples.
-      : `Return ONLY a JSON object with exactly two string fields, "subject" and "body" — no markdown, no code fences, no preamble or explanation outside the JSON. "body" is plain text (no markdown), the message itself, ending with ${omitSignOff ? "the closing ask" : "the sign-off"}.\n   ${subjectRule}`;
+      : `Return ONLY a JSON object with exactly two string fields, "subject" and "body" — no markdown, no code fences, no preamble or explanation outside the JSON. "body" is plain text (no markdown), the message itself, ending with ${omitSignOff ? "the closing salutation" : "the sender's name after the closing salutation"}.\n   ${subjectRule}`;
 
-  const signOffRule = omitSignOff
-    ? "Do NOT sign off. Do not write any closing name, title or company line, and do not add a closing salutation such as \"Saludos\" or \"Best regards\": the sender's signature block is appended automatically below the body, so a name line would duplicate it. End the body with the closing ask."
-    : `Sign off with the sender's name only: "${signOff}". Do not add a generic closing line like "Saludos" beyond the name itself if the reference style doesn't need it.`;
+  // THE CLOSING IS REQUIRED (2026-12-15). This rule used to FORBID a closing salutation in both branches, and the exemplar
+  // never showed one, so every email stopped dead after the call to action. Measured on 105 stored drafts with a body:
+  // 85 never touched by a BD carried 0 closings; of the 20 a BD edited, 6 carried one - 30% of the drafts a human opened
+  // had the greeting typed back in by hand. The ban came from a real bug (a model-written name line duplicated the
+  // signature block, which broke every Sequence email until 2026-10-28) and over-reached: a greeting ABOVE a signature
+  // block duplicates nothing. What stays forbidden is the name/title/company line. The text comes from CLOSING_LINES, and
+  // generateMessage.ts repairs a body that still lacks it (repairClosing), so this sentence and the repair cannot drift.
+  // EMAIL ONLY: a LinkedIn DM is 60-100 words and keeps its old rule byte for byte (pinned by the linkedin golden fixtures).
+  const closingText = closingTextFor(language);
+  const signOffRule = !isEmail
+    ? `Sign off with the sender's name only: "${signOff}". Do not add a generic closing line like "Saludos" beyond the name itself if the reference style doesn't need it.`
+    : omitSignOff
+      ? `End the body with this closing, exactly as written, after the closing ask and a blank line:\n${closingText}\n   The closing salutation is REQUIRED and is not a sign-off. Do NOT write any closing name, title or company line after it: the sender's signature block is appended automatically below the body, so a name line would duplicate it.`
+      : `End the body with this closing, exactly as written, after the closing ask and a blank line:\n${closingText}\n   Then, after one more blank line, sign off with the sender's name only: "${signOff}".`;
 
   const referenceStyle = referenceStyleFor(isEmail, language, omitSignOff, signOff, hasHeader, exemplarOpeningIndex(contact), bodyRegister);
 

@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { closingTextFor } from "@/lib/outreach/closingRule";
 import { buildOutreachMessagePrompt, type BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
 import { SUBJECT_HEADER_PREFIX, SUBJECT_NO_HEADER_MAX_CHARS, subjectHeaderCeiling, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
 import { buildSequenceDraftInput } from "@/lib/sequences/draftInput";
@@ -27,29 +28,32 @@ const rule = (system: string, n: number) => {
   return lines.slice(start, end === -1 ? undefined : end).join("\n");
 };
 
-test("email with signatureFollows: rule 11 forbids a sign-off and the exemplar body ends at the closing ask", () => {
+test("email with signatureFollows: rule 11 requires the closing, forbids a name line, and the exemplar ends at the closing", () => {
   const { system } = buildOutreachMessagePrompt({ ...EMAIL, signatureFollows: true });
-  assert.match(rule(system, 11), /Do NOT sign off/);
+  assert.ok(rule(system, 11).includes(closingTextFor("es")), "rule 11 must carry the closing text from CLOSING_LINES");
+  assert.match(rule(system, 11), /Do NOT write any closing name, title or company line/);
+  assert.doesNotMatch(rule(system, 11), /Do NOT sign off|do not add a closing salutation/);
   assert.ok(!rule(system, 11).includes(SIGN_OFF_LINE), "rule 11 must not hand the model a name line to write");
   assert.ok(!exemplarBody(system).includes(SIGN_OFF_LINE), "the exemplar must not end with a sender name line");
-  assert.match(exemplarBody(system), /en alguna oportunidad\?"\}/);
-  assert.match(rule(system, 12), /ending with the closing ask\./);
+  assert.match(exemplarBody(system), /en alguna oportunidad\?\\n\\nQuedo a la espera de tu respuesta\.\\n\\nSaludos,"\}/);
+  assert.match(rule(system, 12), /ending with the closing salutation\./);
   // Mutation caught: leaving rule 11 or the exemplar on the sign-off path while the flag is on.
 });
 
-test("email with signatureFollows in English: the English exemplar also ends at the closing ask", () => {
+test("email with signatureFollows in English: the English exemplar also ends at the English closing", () => {
   const { system } = buildOutreachMessagePrompt({ ...EMAIL, language: "en", senderTitle: "COO at Avalith", signatureFollows: true });
   assert.ok(!exemplarBody(system).includes("Cristian Civita, COO at Avalith"));
-  assert.match(exemplarBody(system), /make sense\?"\}/);
+  assert.match(exemplarBody(system), /make sense\?\\n\\nLooking forward to hearing from you\.\\n\\nBest regards,"\}/);
   // Mutation caught: only the Spanish exemplar threaded with the flag.
 });
 
 for (const flag of [false, undefined]) {
   test(`email with signatureFollows ${flag === undefined ? "absent" : "false"}: rule 11 and the exemplar keep the sign-off`, () => {
     const { system } = buildOutreachMessagePrompt({ ...EMAIL, signatureFollows: flag });
-    assert.equal(rule(system, 11), `11. Sign off with the sender's name only: "${SIGN_OFF_LINE}". Do not add a generic closing line like "Saludos" beyond the name itself if the reference style doesn't need it.`);
-    assert.match(exemplarBody(system), /en alguna oportunidad\?\\n\\nCristian Civita, COO de Avalith"\}/);
-    assert.match(rule(system, 12), /ending with the sign-off\./);
+    assert.ok(rule(system, 11).includes(closingTextFor("es")), "rule 11 must carry the closing text from CLOSING_LINES");
+    assert.ok(rule(system, 11).endsWith(`sign off with the sender's name only: "${SIGN_OFF_LINE}".`), "the name follows the closing");
+    assert.match(exemplarBody(system), /Saludos,\\n\\nCristian Civita, COO de Avalith"\}/);
+    assert.match(rule(system, 12), /ending with the sender's name after the closing salutation\./);
     // Mutation caught: defaulting the flag to true, or dropping the sign-off for every email.
   });
 }
