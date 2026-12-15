@@ -16,12 +16,14 @@ import { generateText } from "ai";
 import { GatewayError } from "@ai-sdk/gateway";
 import {
   buildOutreachMessagePrompt,
+  senderSignOff,
   subjectCompanyName,
   type BuildOutreachMessagePromptInput,
 } from "@/lib/outreach/messagePrompt";
 import { extractOutreachSignals, type OutreachSignal } from "@/lib/outreach/messageSignals";
 import { parseEmailModelOutput, parseSubjectModelOutput, capBody, MAX_BODY_CHARS, type ParsedEmailMessage } from "@/lib/outreach/emailOutputParsing";
 import { bannedTermsInBody, describeViolations, validateSubject } from "@/lib/outreach/subjectRules";
+import { repairClosing } from "@/lib/outreach/closingRule";
 import { repairAddressForm, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { timeframeClaimsInBody } from "@/lib/outreach/payrollConversionRule";
 import { wrongRegisterMarkersInBody } from "@/lib/outreach/spanishRegisterRule";
@@ -151,7 +153,7 @@ async function retryUntilRulesPass(
     const timeframes = statedTimeframes(current, ctx.input);
     const register = wrongRegister(current, ctx.input);
     if (violations.length === 0 && bodyTerms.length === 0 && usted.length === 0 && timeframes.length === 0 && register.length === 0) {
-      return { accepted: withSpanishMarks(current, ctx.input.language) };
+      return { accepted: withSpanishMarks(current, ctx.input.language, senderSignOff(ctx.input.senderName, ctx.input.senderTitle)) };
     }
 
     const feedback = [
@@ -224,7 +226,7 @@ async function retryUntilRulesPass(
   if (remainingRegister.length > 0) {
     console.error(`[outreach] body is in the wrong register after ${SUBJECT_RETRY_ATTEMPTS} retries, kept for approval to refuse: ${JSON.stringify({ asked: ctx.input.register ?? "neutral", found: remainingRegister })}`);
   }
-  return { accepted: withSpanishMarks(current, ctx.input.language) };
+  return { accepted: withSpanishMarks(current, ctx.input.language, senderSignOff(ctx.input.senderName, ctx.input.senderTitle)) };
 }
 
 /**
@@ -273,12 +275,20 @@ function wrongRegister(m: ParsedEmailMessage, input: BuildOutreachMessagePromptI
  * possessives - `usted` itself still reaches a human, because removing it leaves the verb in the wrong person. See
  * repairAddressForm in addressFormRule.ts. Applied to the BODY only: a subject has no second person to address.
  */
-function withSpanishMarks(m: ParsedEmailMessage, language: MessageLanguage): ParsedEmailMessage {
+function withSpanishMarks(m: ParsedEmailMessage, language: MessageLanguage, signOff: string): ParsedEmailMessage {
   const repaired = language === "es" ? repairAddressForm(m.body) : m.body;
   // Logged, or the repair is invisible: it is specifically what stops the `usted` line below from ever firing for a
   // possessive, so without this a model that keeps writing "el suyo" would leave no trace anywhere.
   if (repaired !== m.body) console.error(`[outreach] repaired an usted possessive in a Spanish draft: ${JSON.stringify(ustedMarkersInBody(m.body))}`);
-  return { ...m, subject: addSpanishOpeningMarks(m.subject, language), body: addSpanishOpeningMarks(repaired, language) };
+  // The CLOSING (closingRule.ts) is added here too, for the same reason and with the same log: the prompt now requires
+  // "Quedo a la espera de tu respuesta." + "Saludos,", but a prompt instruction is a request. Before 2026-12-15 no
+  // generated email carried one (0 of 85 untouched drafts). BODY only, and EMAIL only: this function is the email exit;
+  // the LinkedIn DM path below never calls it, so a DM stays byte-identical.
+  //
+  // `signOff` is passed so the closing lands ABOVE a name line the model wrote, never below it: see repairClosing.
+  const closed = repairClosing(repaired, language, signOff);
+  if (closed !== repaired) console.error(`[outreach] repaired the closing of a ${language} draft (added or normalised the closing salutation)`);
+  return { ...m, subject: addSpanishOpeningMarks(m.subject, language), body: addSpanishOpeningMarks(closed, language) };
 }
 
 /**
