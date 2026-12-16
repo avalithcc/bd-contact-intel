@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { checkBodyAddressForm, checkBodyVocabulary, checkTimeframeStated, timeframeStatedReason } from "@/lib/sequences/approvalChecks";
+import { checkRegister, checkBodyAddressForm, checkBodyVocabulary, checkTimeframeStated, timeframeStatedReason, wrongRegisterReason, parseWrongRegisterReason } from "@/lib/sequences/approvalChecks";
 import { draftRejectionReason, type DraftRejectionInput } from "@/lib/sequences/approvalDecision";
 import { appendFooter } from "@/lib/sequences/complianceFooter";
 import { complianceRefusal } from "@/lib/sequences/complianceGate";
@@ -18,8 +18,10 @@ const footed = (message: string) => {
   return r.status === "ok" ? r.body : "";
 };
 
-// The same computation approve() does for one stored draft.
-function inputFor(subject: string, body: string, over: Partial<DraftRejectionInput> = {}): DraftRejectionInput {
+// The same computation approve() does for one stored draft. Every check is computed from the real helper on the real
+// text, not stubbed: a helper that assembles the input differently than production hides a dropped column.
+// `register` defaults to what sequence_draft.register defaults to, so an unspecified draft reads as neutral here too.
+function inputFor(subject: string, body: string, over: Partial<DraftRejectionInput> = {}, register = "neutral"): DraftRejectionInput {
   return {
     step: 1,
     found: true,
@@ -27,6 +29,7 @@ function inputFor(subject: string, body: string, over: Partial<DraftRejectionInp
     draft: { subject },
     bodyCheck: checkBodyVocabulary(body, COMPLIANCE_CONFIG, []),
     addressCheck: checkBodyAddressForm(body, "es", COMPLIANCE_CONFIG),
+    registerCheck: checkRegister(body, "es", register, COMPLIANCE_CONFIG),
     timeframeCheck: checkTimeframeStated(subject, body, COMPLIANCE_CONFIG),
     refusal: complianceRefusal("mdp", body, COMPLIANCE_CONFIG, { draft: "es", today: "es" }),
     ...over,
@@ -85,4 +88,39 @@ describe("draftRejectionReason", () => {
     assert.equal(draftRejectionReason(input), first);
     assert.deepEqual(input, inputFor("Perfiles senior", STATED));
   });
+});
+
+describe("the register refusal", () => {
+it("a stored draft in the wrong register is REFUSED, and the reason names the forms", () => {
+  // The half that makes generation's log-and-keep safe. Generation retries and then KEEPS a wrong register rather than
+  // refusing, because on the automatic path a refusal permanently spends the company's hiring signal. That is only
+  // defensible because this refuses the same body.
+  const voseoBody = footed("Hola Mariano, ¿cómo andás? Si querés, te cuento cómo podés avanzar con el equipo.");
+  const reason = draftRejectionReason(inputFor("Avalith <-> Lemon Cash: ingeniería", voseoBody, {}, "neutral"));
+  assert.equal(reason, wrongRegisterReason(["podés", "querés", "andás"]));
+  assert.equal(parseWrongRegisterReason(String(reason)), "podés, querés, andás");
+});
+
+it("the same body is APPROVED when the draft was written for voseo", () => {
+  // Judged against the draft's OWN stored register, never the contact's country today.
+  const voseoBody = footed("Hola Mariano, ¿cómo andás? Si querés, te cuento cómo podés avanzar con el equipo.");
+  assert.equal(draftRejectionReason(inputFor("Avalith <-> Lemon Cash: ingeniería", voseoBody, {}, "voseo")), null);
+});
+
+it("a tuteo body is refused on a draft written for voseo", () => {
+  const tuteoBody = footed("Hola Mariano, ¿cómo estás? Si quieres, te cuento cómo puedes avanzar con el equipo.");
+  assert.equal(draftRejectionReason(inputFor("Avalith <-> Lemon Cash: ingeniería", tuteoBody, {}, "voseo")), wrongRegisterReason(["puedes", "quieres"]));
+});
+
+it("usted is named BEFORE a register mismatch when a body carries both", () => {
+  // Order is behaviour: a BD sees one reason per member, and usted is the worse defect - wrong in either register.
+  const both = footed("Hola Mariano, equipos como el suyo. ¿Usted querés avanzar?");
+  assert.equal(draftRejectionReason(inputFor("Avalith <-> Lemon Cash: ingeniería", both, {}, "neutral")), "usted_address_form");
+});
+
+it("the footer alone never refuses a voseo draft", () => {
+  // A retired opt-out sentence carries "prefieres", a tuteo marker, and 17 of the 91 stored drafts still hold it.
+  const clean = footed("Hola Mariano, ¿cómo andás? Te cuento en dos líneas.");
+  assert.equal(draftRejectionReason(inputFor("Avalith <-> Lemon Cash: ingeniería", clean, {}, "voseo")), null);
+});
 });

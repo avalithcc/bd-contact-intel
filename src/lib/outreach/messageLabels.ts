@@ -42,6 +42,12 @@ export type GenerateMessageLabels = ClientStrings<
     | "payrollOfferNoticeLead"
     | "payrollOfferNoticeEmphasis"
     | "payrollOfferNoticeTail"
+    | "generateMessageRegisterLabel"
+    | "generateMessageRegisterVoseo"
+    | "generateMessageRegisterNeutral"
+    | "generateMessageRegisterHelpVoseo"
+    | "generateMessageRegisterHelpNeutral"
+    | "generateMessageRegisterHelpShort"
   >
 >;
 
@@ -83,6 +89,12 @@ export function pickGenerateMessageLabels(dict: Dictionary): GenerateMessageLabe
     payrollOfferNoticeLead: o.payrollOfferNoticeLead,
     payrollOfferNoticeEmphasis: o.payrollOfferNoticeEmphasis,
     payrollOfferNoticeTail: o.payrollOfferNoticeTail,
+    generateMessageRegisterLabel: o.generateMessageRegisterLabel,
+    generateMessageRegisterVoseo: o.generateMessageRegisterVoseo,
+    generateMessageRegisterNeutral: o.generateMessageRegisterNeutral,
+    generateMessageRegisterHelpVoseo: o.generateMessageRegisterHelpVoseo,
+    generateMessageRegisterHelpNeutral: o.generateMessageRegisterHelpNeutral,
+    generateMessageRegisterHelpShort: o.generateMessageRegisterHelpShort,
   };
 }
 

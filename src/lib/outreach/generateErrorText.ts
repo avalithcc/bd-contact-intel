@@ -8,9 +8,13 @@ import { fillTemplate } from "@/lib/i18n/template";
 
 export function generateErrorText(
   errors: Record<GenerateOutreachErrorKey, string>,
-  result: { errorKey: GenerateOutreachErrorKey; timeframes?: readonly string[] },
+  result: { errorKey: GenerateOutreachErrorKey; timeframes?: readonly string[]; registerForms?: readonly string[] },
 ): string {
   const text = errors[result.errorKey];
   // The slot is filled even when no fragment travelled (the automatic path), so a raw "{period}" can never reach the screen.
-  return result.errorKey === "timeframeStated" ? fillTemplate(text, { period: result.timeframes?.join(", ") || "?" }) : text;
+  if (result.errorKey === "timeframeStated") return fillTemplate(text, { period: result.timeframes?.join(", ") || "?" });
+  // Same guarantee for the register forms, and the same fallback. These keep their accents, unlike the periods above:
+  // for this check the accent IS the difference between the two registers, so stripping it would print the wrong word.
+  if (result.errorKey === "wrongRegister") return fillTemplate(text, { forms: result.registerForms?.join(", ") || "?" });
+  return text;
 }

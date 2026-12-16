@@ -7,6 +7,8 @@ import { AttachmentsField } from "@/components/email/AttachmentsField";
 import { useEmailAttachments } from "@/components/email/useEmailAttachments";
 import { BusyButton } from "@/components/forms/BusyButton";
 import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
+import { RegisterChoice } from "@/components/forms/RegisterChoice";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 import type { AttachmentRef } from "@/lib/email/attachments/load";
 import type { ContactRecordLabels } from "@/lib/contacts/labels";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
@@ -64,6 +66,9 @@ export function ReplyDialog({
   /** The record page's generator, reused as this dialog's inline panel. */
   generate: {
     labels: GenerateMessageLabels;
+    /** The register the contact's own country resolves to, and the name the help line quotes. */
+    registerDefault: SpanishRegister;
+    personName: string;
     boundAction: (
       prevState: GenerateOutreachMessageResult | null,
       formData: FormData,
@@ -227,6 +232,7 @@ export function ReplyDialog({
             </p>
           )}
         </div>
+        <RegisterChoice labels={g} variant="full" defaultRegister={generate.registerDefault} personName={generate.personName} language={language} disabled={disabled} />
         <PayrollConversionOffer labels={g} variant="full" disabled={disabled} />
         {genState && !genState.ok && (
           <p className="text-danger generate-message-error">{generateErrorText(g.generateMessageErrors, genState)}</p>

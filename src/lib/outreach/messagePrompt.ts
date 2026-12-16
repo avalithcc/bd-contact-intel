@@ -5,6 +5,7 @@ import type { OutreachChannel } from "@/lib/outreach/channel";
 import { SUBJECT_HEADER_PREFIX, SUBJECT_NO_HEADER_MAX_CHARS, SUBJECT_NO_HEADER_TARGET_MIN_CHARS, SUBJECT_TOPIC_TARGET_MIN_CHARS, bannedVocabularyPromptLine, subjectHeaderCeiling, subjectTopicBudget } from "@/lib/outreach/subjectRules";
 import { ADDRESS_FORM_INSTRUCTION } from "@/lib/outreach/addressFormRule";
 import { PAYROLL_CONVERSION_FACT, PAYROLL_CONVERSION_INSTRUCTION } from "@/lib/outreach/payrollConversionRule";
+import { registerInstruction, type SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 
 // Cap on how many open-role titles get fed into the prompt — a company with
 // hundreds of postings would otherwise blow past a reasonable prompt size
@@ -185,6 +186,24 @@ export interface BuildOutreachMessagePromptInput {
    * generateMessage.ts refuses a draft that states one.
    */
   mayOfferPayrollConversion?: boolean;
+
+  /**
+   * WHICH SECOND PERSON the Spanish body uses: "neutral" (tú) or "voseo" (vos). spanishRegisterRule.ts holds both the
+   * sentence and the check, as always in this folder.
+   *
+   * Absent or "neutral" renders NOTHING new and the prompt is byte-identical to what it was before this field existed
+   * (pinned by messagePromptCharacterization.test.ts): 25.058 of the 28.062 contacts resolve to neutral, so the default
+   * path must not move. Ignored for a non-Spanish language - voseo is not a thing in English or Portuguese - and for a
+   * subject-only rewrite, whose subject is "Avalith <-> {company}: {topic}" and carries no verb addressed to anyone.
+   *
+   * WHY IT EXISTS AND WHY IT IS SCOPED. The owner banned voseo in outgoing mail ("es muy muy informal eso. NO lo quiero
+   * en ningun correo saliente"), reversing an earlier Rioplatense voice for LinkedIn DMs. On 2026-12-14 he reversed it
+   * again, narrowly: "para gente de ARG esta bien, para otros paises es mejor el neutral como tenemos hoy". What he
+   * killed was ONE Argentine voice for every DM, which also reached Colombians and Spaniards; what this carries is the
+   * 3.004 contacts whose own country field says Argentina. To an Argentine reader "¿cómo andás?" is ordinary, not
+   * informal, which is why the scoping answers his objection instead of overriding it.
+   */
+  register?: SpanishRegister;
 }
 
 export type OutreachPurpose = "first" | "reminder";
@@ -340,13 +359,19 @@ function summarizeHiring(company: OutreachMessageCompany | null, contactCompanyN
 // have shipped the defect. The rule is now stated positively and the repair stays as the net underneath it.
 // It applies on every channel: dropping "¿" is a spelling mistake in Spanish, not a register, and these go to
 // Argentina and the whole region.
-function languageInstruction(channel: OutreachChannel, language: MessageLanguage): string {
+// The REGISTER rides along on the Spanish branch (registerInstruction in spanishRegisterRule.ts), appended after
+// ADDRESS_FORM_INSTRUCTION because the two are different questions about the same sentence: that one refuses `usted`
+// and `suyo`, which are wrong in either register, and this one picks between the two that are left. Voseo uses `tu` and
+// `tuyo` exactly as tuteo does, so the usted sentence needed no second version. `registerInstruction("neutral")` is the
+// empty string, so the 25.058 contacts that resolve to neutral get the byte-identical prompt they got before.
+function languageInstruction(channel: OutreachChannel, language: MessageLanguage, register: SpanishRegister): string {
   if (language === "es") {
     // ADDRESS_FORM_INSTRUCTION is appended on BOTH channels, because an inconsistent register is just as visible in a
     // DM. Only the email body is CHECKED afterwards (generateMessage.ts, approvalChecks.ts): that is the text that goes
     // through approval and gets sent, and it is where the 2026-12-11 mix was found.
     return 'Write in neutral, professional Spanish: standard verb forms, no casual regionalisms or slang, no colloquial contractions. Warm and direct, a peer writing to a peer — never a cold sales pitch. Open every question with "¿" and every exclamation with "¡", as written Spanish requires. '
       + ADDRESS_FORM_INSTRUCTION
+      + registerInstruction(register)
       + (channel === "linkedin" ? " Write like a real LinkedIn chat message: short and natural, but still professional." : "");
   }
   if (language === "pt") {
@@ -430,7 +455,7 @@ export function exemplarOpeningIndex(contact: { firstName: string | null; lastNa
 // offer grounded in what the ads describe, (4) the same 15-minute ask. Emails sit inside 90-150 words and DMs inside 60-100
 // (pinned by tests/unit/messagePromptExemplars.test.ts), so the length is taught by the example, not only stated.
 // The Affirm detail is invented, like the Card/Fraud/Identity/Payments detail before it, and no real prospect is named.
-function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatureFollows: boolean, signOff: string, hasHeader: boolean, openingIndex: number): string {
+function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatureFollows: boolean, signOff: string, hasHeader: boolean, openingIndex: number, register: SpanishRegister): string {
   // The exemplar must agree with rule 11: when a signature is appended below the body, the example body ends at the closing
   // ask, because SHAPE is copied from the example even over a contradicting rule (see closingAskRule in the builder).
   // The REAL sender, never a literal. This exemplar hardcoded "Cristian Civita, COO de Avalith", and the comment two
@@ -462,12 +487,25 @@ function referenceStyleFor(isEmail: boolean, language: MessageLanguage, signatur
   // is stated (ADDRESS_FORM_INSTRUCTION) and checked (addressFormRule.ts), and the exemplar now passes it.
   // "cada una con sus propias APIs" is deliberately untouched: that "sus" belongs to the integrations, not the reader.
   const o = EXEMPLAR_OPENINGS[language === "es" ? "es" : "en"][isEmail ? "email" : "linkedin"][openingIndex];
+  // THE ONE WORD THAT CARRIES THE REGISTER. Every other second-person form in this exemplar - `proponerte`, `al tuyo`,
+  // `tus ingenieros` - is identical in tuteo and voseo, and the conditional `¿Tendrías?` is too, so as written the
+  // exemplar teaches NEITHER register and the model falls back to its own default, which is tú. The closing ask is the
+  // slot: it is the sentence the model copies most, and swapping it is the smallest edit that makes the example agree
+  // with registerInstruction instead of being silent next to it. That agreement is the whole point - this file's
+  // documented failure mode is the model copying the example OVER a contradicting rule (see closingAskRule), so a rule
+  // the example does not demonstrate is a rule that loses.
+  //
+  // "¿Tenés 15 minutos?" is the present indicative, where the neutral version is deliberately conditional. The comment
+  // above rejects the FUTURE indicative "¿Tendrás?" as colloquial and as presuming the answer; the Argentine present is
+  // neither. It is how the question is asked in Buenos Aires, and the register only reaches contacts whose own country
+  // says Argentina. The rest of the sentence, and the length it carries, are untouched.
+  const ask = register === "voseo" ? "¿Tenés" : "¿Tendrías";
   if (language === "es") {
     return isEmail
       ? `Reference style (do not copy verbatim, tone example only, in Spanish, for a FIRST email with no prior history):
-{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\n${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nAparte hay un trabajo bien acotado: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Es un alcance definido en el que un equipo dedicado de Avalith, con ingenieros senior integrados al tuyo, podría avanzar mientras tus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n¿Tendrías 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
+{"subject": "${subject.es}", "body": "Hola Gonzalo,\\n\\n${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead, y ese perfil no se terceriza: no voy a proponerte eso.\\n\\nAparte hay un trabajo bien acotado: integraciones con procesadores, redes de tarjetas y proveedores de verificación de identidad, cada una con sus propias APIs, formatos y particularidades. Es un alcance definido en el que un equipo dedicado de Avalith, con ingenieros senior integrados al tuyo, podría avanzar mientras tus ingenieros Staff se concentran en lo que solo ellos pueden resolver.\\n\\n${ask} 15 minutos la semana próxima para conversar y ver si podemos ayudarlos en alguna oportunidad?${sign}"}`
       : `Reference style (do not copy verbatim, this is a tone example only, in Spanish, for a FIRST outreach with no prior history):
-"Hola Gonzalo, un gusto saludarte. Soy ${signOff}. ${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead y ese perfil no se terceriza, así que no te voy a proponer eso. Aparte hay un trabajo acotado: integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades. Es un alcance definido en el que un equipo dedicado nuestro podría avanzar. ¿Tendrías 15 minutos la semana próxima para conversar?"`;
+"Hola Gonzalo, un gusto saludarte. Soy ${signOff}. ${o} Decidir sobre riesgo pide criterio de nivel Staff o Lead y ese perfil no se terceriza, así que no te voy a proponer eso. Aparte hay un trabajo acotado: integraciones con procesadores y proveedores de identidad, cada una con sus propias APIs y particularidades. Es un alcance definido en el que un equipo dedicado nuestro podría avanzar. ${ask} 15 minutos la semana próxima para conversar?"`;
   }
   return isEmail
     ? `Reference style (do not copy verbatim, tone example only, in English, for a FIRST email with no prior history):
@@ -518,10 +556,14 @@ const SUBJECT_RULE_NO_COMPANY = [
 export function buildOutreachMessagePrompt(
   input: BuildOutreachMessagePromptInput,
 ): OutreachMessagePrompt {
-  const { contact, company, history, historySource = "linkedin", notes = [], senderName, senderTitle, language, channel, purpose = "first", signatureFollows = false, subjectOnly, mayOfferPayrollConversion = false } = input;
+  const { contact, company, history, historySource = "linkedin", notes = [], senderName, senderTitle, language, channel, purpose = "first", signatureFollows = false, subjectOnly, mayOfferPayrollConversion = false, register = "neutral" } = input;
   // Both strings are "" when the offer is off, so the template renders exactly what it rendered before the flag existed.
   // A subject-only rewrite never gets the offer: its body is fixed, and the instruction would invite it into the subject.
   const offersPayroll = mayOfferPayrollConversion === true && !subjectOnly;
+  // Gated on the SAME two conditions as the payroll offer, plus the language: voseo does not exist in English or
+  // Portuguese, and a subject-only rewrite produces "Avalith <-> {company}: {topic}", which addresses nobody. Anything
+  // but a Spanish body rendering voseo resolves back to neutral here, so no downstream branch has to re-check it.
+  const bodyRegister: SpanishRegister = register === "voseo" && language === "es" && !subjectOnly ? "voseo" : "neutral";
   const payrollRuleBullet = offersPayroll ? `\n   - ${PAYROLL_CONVERSION_INSTRUCTION}` : "";
   const payrollFactLine = offersPayroll ? `\n${PAYROLL_CONVERSION_FACT}` : "";
   // Same precedence as summarizeHiring and as subjectRuleOptions (generateMessage.ts): all three must agree on whether a name exists.
@@ -588,7 +630,7 @@ export function buildOutreachMessagePrompt(
     ? "Do NOT sign off. Do not write any closing name, title or company line, and do not add a closing salutation such as \"Saludos\" or \"Best regards\": the sender's signature block is appended automatically below the body, so a name line would duplicate it. End the body with the closing ask."
     : `Sign off with the sender's name only: "${signOff}". Do not add a generic closing line like "Saludos" beyond the name itself if the reference style doesn't need it.`;
 
-  const referenceStyle = referenceStyleFor(isEmail, language, omitSignOff, signOff, hasHeader, exemplarOpeningIndex(contact));
+  const referenceStyle = referenceStyleFor(isEmail, language, omitSignOff, signOff, hasHeader, exemplarOpeningIndex(contact), bodyRegister);
 
   const rejected = (subjectOnly?.rejectedSubjects ?? []).map((x) => x.trim()).filter((x) => x !== "");
 
@@ -596,7 +638,7 @@ export function buildOutreachMessagePrompt(
 You write ${isReminder ? "short, peer-to-peer follow-up emails that continue an existing email thread" : isEmail ? "professional, peer-to-peer first-touch emails" : "short, natural, peer-to-peer LinkedIn outreach messages"} on behalf of a Business Developer at Avalith, a software engineering company. Follow these rules exactly:
 
 1. ${lengthRule}
-2. Language and tone: ${languageInstruction(channel, language)}
+2. Language and tone: ${languageInstruction(channel, language, bodyRegister)}
 3. ${goalRule}
 4. Open with ONE concrete hook. When a "Research notes" section is given below, the hook comes from a specific detail or pattern in what those job ads actually say, not from the fact that roles are open. A pattern across SEVERAL ads (what they share, what they all stress, what they leave out) is stronger than one ad's detail; use it when the notes allow. FORM of the hook: the ads are the evidence, never the announcement. Do not say or imply that the ads were read, do not open with a research verb (saw, read, noticed, reviewed), and do not open by naming what they are hiring for. Lead from what the reader is plausibly dealing with, as an inference a peer could reasonably make, and let the ad detail enter as the evidence for it, inside that situation. Word that opening yourself: NO phrase for it is given here, and the openings in the reference style are shape only. The postings data (top areas being hired for, and where — LATAM, US, or elsewhere) is the FALLBACK, used only when there are no Research notes. If neither is given, skip this and speak generally instead. Derive the hook ONLY from that data, never from assumption. ONE hook, never a catalogue. Naming the roles is allowed ONLY as the evidence for a single shared pattern, and only inside one clause — shape only, never reused verbatim: "all of the open roles use the same word" is one hook, because the roles are there to prove the pattern. Giving each role its own clause, or listing what they are hiring for, reads like their job board instead of a line written to them. The same limit applies to the areas being hired for: the BODY names the one the hook rests on, never the whole set. The SUBJECT is governed by rule 12 instead, which requires it to name what they are hiring for. CONCESSION, only when earned: if the ads show the roles are senior, owner-level or explicitly hands-on (Staff, Lead, Principal, "hands-on, not people management"), say plainly that this profile is not something to outsource and that you are not proposing it, then offer the work the ads describe as a defined workstream. If the ads do NOT show that (mid-level, support, or levels not stated), SKIP the concession entirely: never say a profile "cannot be outsourced" or "is not outsourced", because Avalith embeds senior engineers for exactly that work, and go straight to how Avalith helps. Describe the offer in Avalith's own terms (a dedicated team on a defined workstream, or senior engineers embedded in their team); never promise to take over, absorb or deliver the scope of their systems.${payrollRuleBullet}
 5. Explain briefly, in one line, how Avalith helps, in plain words, senior-only: a dedicated team on a defined workstream, or senior engineers embedded in their team. Never use a product label for it. Use ONLY the facts listed under "Avalith — company facts" below — never invent a client, a number, or a capability not listed there.

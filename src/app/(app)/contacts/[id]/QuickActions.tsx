@@ -30,6 +30,7 @@ import { WhatsAppForm } from "@/components/WhatsAppForm";
 import { buildTaskAssigneeOptions } from "@/lib/tasks/assignee";
 import { generatePersonOutreachMessageAction } from "../messageActions";
 import { GenerateMessageDialog } from "./GenerateMessageDialog";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 import type { GenerateMessageLabels } from "@/lib/outreach/messageLabels";
 import type { Locale } from "@/lib/i18n/locales";
 import { DISCARD_REASON_CODES, DISCARD_REASON_LABEL_KEY } from "@/lib/contacts/discard";
@@ -67,6 +68,8 @@ export interface QuickActionsProps {
   // record page's (Spanish-only) locale fallback, same as /outreach and
   // /whats-new.
   messageLabels: GenerateMessageLabels;
+  /** The register the contact's own country resolves to (personRegisterDefault): where the generate dialog's "Registro" starts. */
+  registerDefault: SpanishRegister;
   locale: Locale;
   // Board drag/keyboard-menu handoff (task 10.5, 14.1), plus the follow-up
   // queue's deep-link quick actions: pre-opens this composer on mount, e.g.
@@ -132,6 +135,7 @@ export function QuickActions({
   labels: l,
   email,
   messageLabels,
+  registerDefault,
   locale,
   initialAction,
   assigneeOptions,
@@ -304,6 +308,8 @@ export function QuickActions({
           boundAction={generatePersonOutreachMessageAction.bind(null, personId, locale)}
           labels={messageLabels}
           useInEmailLabel={l.useInEmailAction}
+          registerDefault={registerDefault}
+          personName={name}
           onUseInEmail={(subject, body) => {
             // Explicit "Usar en correo" click — replaces whatever was
             // already typed (same as this generator always did before it

@@ -19,6 +19,8 @@ import type { HoldReason } from "./preSendChecks";
 import { canonicalCompanyJoinSql, companyCountrySql, companyNameColumnsSql, postingMarketsSql, rosterCountriesSql, sameCompanyAs } from "./rosterQuery";
 import type { AudienceLanguage } from "./complianceAudience";
 import { parseLanguageChoice } from "./languageChoice";
+import { parseRegisterChoice } from "./spanishRegister";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 import { buildMemberAudience, type MemberAudience } from "./audienceView";
 import { audienceInputsFromRow } from "./audienceInputs";
 import type { RecipientPlace } from "@/lib/sendSchedule/zones";
@@ -74,6 +76,8 @@ export type DetailMember = {
   audience?: MemberAudience;
   /** The language a person chose for this member's draft (languageChoice.ts); null when nobody did. `byName` is null if that BD is gone. */
   languageChoice?: { language: AudienceLanguage; byName: string | null; at: Date | null } | null;
+  /** The Spanish register a person chose for this member's draft (spanishRegister.ts registerFor reads it as `choice`); null when nobody did. `byName` is null if that BD is gone. */
+  registerChoice?: { register: SpanishRegister; byName: string | null; at: Date | null } | null;
   /** The contact's own preferred language (person.preferred_language), with who set it and when, from person_property_history; null when it is Automático. */
   preferredLanguage?: { language: AudienceLanguage; byName: string | null; at: Date | null } | null;
   /** The BD's recorded decision to offer the payroll conversion in step 1 (sequence_member.offer_payroll_conversion); NULL and false both read false (payrollOffer.ts). */
@@ -100,6 +104,11 @@ function languageChoiceOf(r: Row): DetailMember["languageChoice"] {
   return language ? { language, byName: (r.draft_language_by_name ?? null) as string | null, at: ts(r.draft_language_at) } : null;
 }
 
+function registerChoiceOf(r: Row): DetailMember["registerChoice"] {
+  const register = parseRegisterChoice(r.draft_register as string | null);
+  return register ? { register, byName: (r.draft_register_by_name ?? null) as string | null, at: ts(r.draft_register_at) } : null;
+}
+
 function preferredLanguageOf(r: Row): DetailMember["preferredLanguage"] {
   const language = parseLanguageChoice(r.preferred_language);
   const edit = (r.preferred_language_edit ?? null) as { by: string | null; at: string } | null;
@@ -112,7 +121,7 @@ async function readDetail(ex: Executor, sequenceId: string, onlyOwnedBy: string 
   const rows = (await ex.execute(sql`
     select s.id::text as sid, s.name, s.owner_bd_id::text as owner_id, ob.name as owner_name, s.schedule, s.daily_send_cap, ea.email_address, used.n as sent_today,
            sm.id::text as member_id, sm.person_id::text as person_id, sm.state, sm.hold_reason, sm.sent_at, sm.replied_at, sm.reminder_due_at,
-           sm.discarded_at, sm.discard_reason, sm.discarded_by_bd_id::text as discarded_by_bd_id, sm.draft_language, sm.draft_language_at, lb.name as draft_language_by_name, sm.offer_payroll_conversion, p.preferred_language,
+           sm.discarded_at, sm.discard_reason, sm.discarded_by_bd_id::text as discarded_by_bd_id, sm.draft_language, sm.draft_language_at, lb.name as draft_language_by_name, sm.draft_register, sm.draft_register_at, rb.name as draft_register_by_name, sm.offer_payroll_conversion, p.preferred_language,
            case when p.preferred_language is not null then (select json_build_object('by', pb.name, 'at', pph.at) from person_property_history pph left join bd pb on pb.id = pph.changed_by_bd_id
              where pph.person_id = sm.person_id and pph.property = 'preferredLanguage' order by pph.at desc limit 1) end as preferred_language_edit,
            p.first_name, p.last_name, p.job_title, ${companyNameColumnsSql}, p.company_key, p.email, p.email_status = 'verified' as verified, p.role_group, p.city, p.region, p.country, cn.country as company_country,
@@ -133,6 +142,7 @@ async function readDetail(ex: Executor, sequenceId: string, onlyOwnedBy: string 
     left join sequence_member sm on sm.sequence_id = s.id
     left join person p on p.id = sm.person_id
     left join bd lb on lb.id = sm.draft_language_by_bd_id
+    left join bd rb on rb.id = sm.draft_register_by_bd_id
     ${canonicalCompanyJoinSql}
     left join lateral (
       select count(*) as open_it, bool_or(jp.is_miami) as is_florida from job_posting jp
@@ -187,6 +197,7 @@ async function readDetail(ex: Executor, sequenceId: string, onlyOwnedBy: string 
       personCountry: ((r.country as string | null)?.trim() || null),
       companyCountry: ((r.audience_company_country as string | null)?.trim() || null),
       languageChoice: languageChoiceOf(r),
+      registerChoice: registerChoiceOf(r),
       preferredLanguage: preferredLanguageOf(r),
       offerPayrollConversion: r.offer_payroll_conversion === true,
       // The detail read names two of the audience columns differently (`country` is also the place, `audience_company_country` is not `cn.country`).

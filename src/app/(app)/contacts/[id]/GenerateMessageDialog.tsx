@@ -12,6 +12,8 @@ import { DEFAULT_OUTREACH_CHANNEL } from "@/lib/outreach/channel";
 import { DEFAULT_MESSAGE_LANGUAGE, type MessageLanguage } from "@/lib/outreach/messageLanguage";
 import { BusyButton } from "@/components/forms/BusyButton";
 import { PayrollConversionOffer } from "@/components/forms/PayrollConversionOffer";
+import { RegisterChoice } from "@/components/forms/RegisterChoice";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 import { generateErrorText } from "@/lib/outreach/generateErrorText";
 
 /**
@@ -39,6 +41,8 @@ export function GenerateMessageDialog({
   labels: l,
   useInEmailLabel,
   onUseInEmail,
+  registerDefault,
+  personName,
 }: {
   title: string;
   onClose: () => void;
@@ -52,6 +56,9 @@ export function GenerateMessageDialog({
   // separately rather than duplicated into that type.
   useInEmailLabel: string;
   onUseInEmail: (subject: string, body: string) => void;
+  // The register the contact's OWN country resolves to (personRegisterDefault), and the name the help line quotes.
+  registerDefault: SpanishRegister;
+  personName: string;
 }) {
   const ids = useId();
   const formId = `${ids}-form`;
@@ -147,6 +154,8 @@ export function GenerateMessageDialog({
             </select>
           </div>
         </div>
+
+        <RegisterChoice labels={l} variant="full" defaultRegister={registerDefault} personName={personName} language={language} disabled={pending} />
 
         <PayrollConversionOffer labels={l} variant="full" disabled={pending} />
 

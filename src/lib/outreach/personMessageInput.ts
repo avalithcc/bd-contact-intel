@@ -18,6 +18,7 @@ import { LEADERSHIP_ROLE_GROUPS } from "@/lib/hiring/leadership";
 import type { OutreachMessageCompany, BuildOutreachMessagePromptInput } from "@/lib/outreach/messagePrompt";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
 import type { OutreachChannel } from "@/lib/outreach/channel";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 
 // Same rule as isLeadershipRoleGroup (src/lib/outreach/queries.ts) —
 // duplicated instead of imported so this module stays DB-free (that file
@@ -62,6 +63,8 @@ export interface BuildPersonMessageInputArgs {
   channel: OutreachChannel;
   // The BD's per-message decision to let the draft offer the payroll conversion. Absent means off.
   mayOfferPayrollConversion?: boolean;
+  // The Spanish register (tuteo / voseo). Absent means neutral, which renders the prompt byte-identical to before the axis existed.
+  register?: SpanishRegister;
 }
 
 function connectionSummaryNote(connection: PersonConnectionSummary): string {
@@ -76,7 +79,7 @@ function connectionSummaryNote(connection: PersonConnectionSummary): string {
 }
 
 export function buildPersonMessageInput(args: BuildPersonMessageInputArgs): BuildOutreachMessagePromptInput {
-  const { person, connection, signalBodies, company, senderName, senderTitle, language, channel, mayOfferPayrollConversion } = args;
+  const { person, connection, signalBodies, company, senderName, senderTitle, language, channel, mayOfferPayrollConversion, register } = args;
 
   const notes = [
     ...(connection ? [connectionSummaryNote(connection)] : []),
@@ -103,5 +106,7 @@ export function buildPersonMessageInput(args: BuildPersonMessageInputArgs): Buil
     language,
     channel,
     mayOfferPayrollConversion: mayOfferPayrollConversion === true,
+    // Spread only when set: a key holding undefined would still differ from an absent one under strict deep equality.
+    ...(register ? { register } : {}),
   };
 }

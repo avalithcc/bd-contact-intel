@@ -8,7 +8,7 @@ import { and, eq, exists, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLog, sequence, sequenceDraft, sequenceMember } from "@/db/schema";
 import { sequenceAuditRow } from "./approvalAudit";
-import { checkBodyAddressForm, checkBodyVocabulary, checkTimeframeStated } from "./approvalChecks";
+import { checkRegister, checkBodyAddressForm, checkBodyVocabulary, checkTimeframeStated } from "./approvalChecks";
 import { draftRejectionReason, type DraftRejectionReason } from "./approvalDecision";
 import { bulkApprovalGate } from "./bulkApprovalGate";
 import { parseDraftVersion } from "./draftVersion";
@@ -144,12 +144,18 @@ async function approve(bdId: string, memberIds: readonly string[], gated: boolea
       const addressCheck = d ? checkBodyAddressForm(d.body, d.language, COMPLIANCE_CONFIG) : null;
       // Read from the stored text alone, never from the offer flag: a BD edit after generation is what this catches (approvalChecks.checkTimeframeStated).
       const timeframeCheck = d ? checkTimeframeStated(d.subject, d.body, COMPLIANCE_CONFIG) : null;
+      // Against the register the DRAFT was written for (d.register), the same way addressCheck reads the draft's own
+      // language: re-resolving from the contact's country here would let a later edit to that country retroactively
+      // refuse a draft that was correct when written. This is also the half that lets GENERATION log-and-keep a wrong
+      // register instead of refusing, so deleting this line silently re-opens that gap - approvalDecision.test.ts
+      // fails on exactly that mutation.
+      const registerCheck = d ? checkRegister(d.body, d.language, d.register, COMPLIANCE_CONFIG) : null;
       // Step 1 cannot be re-approved because the member leaves "drafted"; a step 2 member STAYS "sent", so nothing
       // stopped a second approval from rewriting approvedAt and recomputing scheduledFor against a later `now` —
       // moving a send the BD had already settled. The unapprove path below has always guarded on approvedAt; this
       // one never did. Reachable from a stale tab, and bulk approval widens it from one member to the selection.
       const approvable = !!m && (step === 1 ? canTransition(m.state as MemberState, "approved", "approve") : m.state === "sent" && m.reminderDueAt !== null && (d?.approvedAt ?? null) === null);
-      const reason = draftRejectionReason({ step, found: !!m, approvable, draft: d ?? null, bodyCheck, addressCheck, timeframeCheck, refusal });
+      const reason = draftRejectionReason({ step, found: !!m, approvable, draft: d ?? null, bodyCheck, addressCheck, registerCheck, timeframeCheck, refusal });
       if (reason) rejected.push({ memberId: id, reason });
       else if (step === 1) {
         const moment = resolveSequenceSend(when, { now, schedule: parseSchedule(m!.schedule) });

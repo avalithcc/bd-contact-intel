@@ -104,10 +104,10 @@ test("loadFacts selects both records and LEFT JOINs the step 1 draft they come f
 
 test("every memberDraftInput call site hands it the stored facts, and the parameter has no default", () => {
   const q = src("src/lib/sequences/draftQueries.ts");
-  assert.match(q, /async function memberDraftInput\([^)]*payrollOffer: PayrollOfferFacts\)/, "a required parameter, never defaulted");
+  assert.match(q, /async function memberDraftInput\([^)]*payrollOffer: PayrollOfferFacts, register: RegisterFacts\)/, "required parameters, never defaulted");
   const calls = q.match(/await memberDraftInput\([^\n]*\)/g) ?? [];
   assert.equal(calls.length, 3, "the three call sites");
-  for (const c of calls) assert.match(c, /, facts\.payrollOffer\)$/, c);
+  for (const c of calls) assert.match(c, /, facts\.payrollOffer, facts\.register\)$/, c);
 });
 
 test("draftQueries reads the facts in one place and writes the record on insert AND regenerate", () => {

@@ -24,6 +24,7 @@ import { parseEmailModelOutput, parseSubjectModelOutput, capBody, MAX_BODY_CHARS
 import { bannedTermsInBody, describeViolations, validateSubject } from "@/lib/outreach/subjectRules";
 import { repairAddressForm, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
 import { timeframeClaimsInBody } from "@/lib/outreach/payrollConversionRule";
+import { wrongRegisterMarkersInBody } from "@/lib/outreach/spanishRegisterRule";
 import { repeatsAny } from "@/lib/outreach/subjectDifference";
 import { addSpanishOpeningMarks } from "@/lib/outreach/spanishMarks";
 import type { MessageLanguage } from "@/lib/outreach/messageLanguage";
@@ -86,9 +87,12 @@ export type GenerateOutreachMessageResult =
       // Only with `timeframeStated`: the periods that were refused, as timeframeClaimsInBody returns them (accent-stripped and lowercased,
       // which is enough to name them back to the BD; mapping to the original text would be a guess), so the surface can quote them.
       timeframes?: string[];
+      // Only with `wrongRegister`: the second-person forms that contradicted the register asked for, quoted back so the
+      // BD reads WHY rather than "try again". Accents intact here, unlike `timeframes`, because this check keeps them.
+      registerForms?: string[];
     };
 
-export type GenerateOutreachErrorKey = "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "timeframeStated" | "runOutOfTime";
+export type GenerateOutreachErrorKey = "notFound" | "gatewayNotConfigured" | "generationFailed" | "invalidModelOutput" | "bannedVocabulary" | "timeframeStated" | "wrongRegister" | "runOutOfTime";
 
 /**
  * How many extra generations a rejected subject is worth. Capped because every attempt is a paid call.
@@ -145,13 +149,21 @@ async function retryUntilRulesPass(
     // way out; what survives repairAddressForm is `usted`, and that is worth a retry because no substitution fixes it.
     const usted = ctx.input.language === "es" ? ustedMarkersInBody(repairAddressForm(current.body)) : [];
     const timeframes = statedTimeframes(current, ctx.input);
-    if (violations.length === 0 && bodyTerms.length === 0 && usted.length === 0 && timeframes.length === 0) return { accepted: withSpanishMarks(current, ctx.input.language) };
+    const register = wrongRegister(current, ctx.input);
+    if (violations.length === 0 && bodyTerms.length === 0 && usted.length === 0 && timeframes.length === 0 && register.length === 0) {
+      return { accepted: withSpanishMarks(current, ctx.input.language) };
+    }
 
     const feedback = [
       violations.length ? `the subject "${current.subject}" was REJECTED because ${describeViolations(violations)}. Write a different subject that obeys every subject rule` : null,
       bodyTerms.length ? `the body was REJECTED because it used the banned vendor ${bodyTerms.length > 1 ? "terms" : "term"} ${bodyTerms.map((t) => `"${t}"`).join(", ")}. Rewrite the body without them, describing what Avalith does in plain words instead` : null,
       usted.length ? `the body was REJECTED because it addressed the reader as usted (${usted.map((t) => `"${t}"`).join(", ")}). Rewrite it addressing the reader as tú throughout, keeping everything it says` : null,
       timeframes.length ? `the message stated a concrete timeframe (${timeframes.map((t) => `"${t}"`).join(", ")}). The period for the move to payroll must stay open: rewrite it with no number of months or any other period ("after some months"), keeping everything else` : null,
+      // Names the forms found AND the register asked for, because "wrong register" alone leaves the model to guess
+      // which way to go, and it guessed tú both times in a hand test. Spelled "vos"/"tú" the way the instruction does.
+      register.length
+        ? `the body used the ${ctx.input.register === "voseo" ? "tú" : "vos"} forms (${register.map((t) => `"${t}"`).join(", ")}) where this message must address the reader as "${ctx.input.register === "voseo" ? "vos" : "tú"}". Rewrite it in that form throughout, keeping everything it says`
+        : null,
     ].filter(Boolean).join(". Also, ");
     const { text, finishReason } = await ctx.generate({
       model: OUTREACH_MODEL,
@@ -199,6 +211,19 @@ async function retryUntilRulesPass(
   if (remainingUsted.length > 0) {
     console.error(`[outreach] body still addresses the reader as usted after ${SUBJECT_RETRY_ATTEMPTS} retries, kept for approval to refuse: ${JSON.stringify(remainingUsted)}`);
   }
+  // LOGGED AND KEPT, the `usted` call and not the timeframe one, for the same reason and on the same condition: a wrong
+  // register is a line a BD rewrites in five seconds, not a promise to the market, and on the automatic path a refusal
+  // permanently spends the company's hiring signal for 30 days. The condition is what makes it safe - approval REFUSES
+  // the same body (approvalChecks.checkRegister, reason wrong_register), so nothing ships while it is wrong. Without
+  // that half this would be the log-and-return that let 81.5% of live subjects break their rule unnoticed.
+  //
+  // NOT REPAIRED, unlike the usted POSSESSIVE. Swapping "tienes" for "tenés" is a clean substitution on its own, but a
+  // body that says "si tú tienes" would come back "si tú tenés", which is broken Spanish: the pronoun has to move with
+  // the verb, and that is rewriting, not substituting. Same wall `usted` hits.
+  const remainingRegister = wrongRegister(current, ctx.input);
+  if (remainingRegister.length > 0) {
+    console.error(`[outreach] body is in the wrong register after ${SUBJECT_RETRY_ATTEMPTS} retries, kept for approval to refuse: ${JSON.stringify({ asked: ctx.input.register ?? "neutral", found: remainingRegister })}`);
+  }
   return { accepted: withSpanishMarks(current, ctx.input.language) };
 }
 
@@ -212,6 +237,27 @@ async function retryUntilRulesPass(
 function statedTimeframes(m: ParsedEmailMessage, input: BuildOutreachMessagePromptInput): string[] {
   if (input.mayOfferPayrollConversion !== true) return [];
   return [...timeframeClaimsInBody(m.subject), ...timeframeClaimsInBody(m.body)];
+}
+
+/**
+ * The second-person forms in the BODY that contradict the register this draft was asked for; empty for any language but
+ * Spanish, and empty when the body carries no distinguishing form at all, which is the common case.
+ *
+ * BODY ONLY, unlike the timeframe check and deliberately so: the subject is "Avalith <-> {company}: {topic}", a
+ * relationship header with no verb addressed to anyone, so it has no register to get wrong. If the subject rule ever
+ * allows a sentence again, this is the line to revisit.
+ *
+ * RUNS IN BOTH DIRECTIONS, including for the default `neutral`. That half is not new behaviour the owner asked for - it
+ * is the ban he already stated ("es muy muy informal eso. NO lo quiero en ningun correo saliente") finally being
+ * checked. It was stated in the prompt and in the glossary and enforced nowhere, and 5 of the 7 stored drafts where the
+ * register is visible are in voseo (scripts/measure/register-markers-in-stored-drafts.ts).
+ *
+ * No footer to strip here: the compliance footer is appended after generation. The approval-time check does strip it,
+ * and must, because a RETIRED opt-out sentence carries "prefieres" - see spanishRegisterRule.ts.
+ */
+function wrongRegister(m: ParsedEmailMessage, input: BuildOutreachMessagePromptInput): string[] {
+  if (input.language !== "es") return [];
+  return wrongRegisterMarkersInBody(m.body, input.register ?? "neutral");
 }
 
 /**
@@ -415,6 +461,19 @@ export async function runGenerateOutreachMessage(
     if (dmTimeframes.length > 0) {
       console.error(`[outreach] LinkedIn message states a timeframe for the payroll offer, discarded: ${JSON.stringify(dmTimeframes)}`);
       return { ok: false, errorKey: "timeframeStated", timeframes: dmTimeframes };
+    }
+    // REFUSED on the DM, where the email path logs and keeps, and the difference is not inconsistency: it is what is
+    // downstream. An email draft that comes out in the wrong register is caught again at approval (checkRegister), so
+    // keeping it costs nothing and saves a spent hiring signal. A DM has no retry loop and NO APPROVAL GATE - the BD
+    // copies it straight into LinkedIn - so log-and-keep here would simply send it. The cost of refusing is one click,
+    // which is the same trade the timeframe check above makes, and "Try again" is what the refusal copy says.
+    //
+    // This is also the exact shape of the bug that shipped on this very branch: a rule the prompt states for both
+    // channels, enforced on one channel's exit path only. The email loop is three screens up; this is the other exit.
+    const dmRegister = input.language === "es" ? wrongRegisterMarkersInBody(message, input.register ?? "neutral") : [];
+    if (dmRegister.length > 0) {
+      console.error(`[outreach] LinkedIn message is in the wrong register, discarded: ${JSON.stringify({ asked: input.register ?? "neutral", found: dmRegister })}`);
+      return { ok: false, errorKey: "wrongRegister", registerForms: dmRegister };
     }
     return { ok: true, channel: "linkedin", message, historyCount, signals };
   } catch (error) {

@@ -9,6 +9,8 @@ import type { DetailMember } from "./detailQueries";
 import { resolveDraftLanguage, type ResolvedDraftLanguage } from "./languageChoice";
 import { languageMismatch, type LanguageMismatch } from "./languageMismatch";
 import type { AudienceLanguage, ComplianceAddress } from "./complianceAudience";
+import { registerFor, registerPick, type RegisterDecision } from "./spanishRegister";
+import type { SpanishRegister } from "@/lib/outreach/spanishRegisterRule";
 
 /** Who set the preferred language and when, as the card and the dialog quote it. Null when there is no history row: they then say nothing about it rather than "cargado por ?". */
 export function preferredStamp(p: { byName: string | null; at: Date | null }): { by: string; when: string } | null {
@@ -18,6 +20,31 @@ export function preferredStamp(p: { byName: string | null; at: Date | null }): {
 /** The language of a member's draft as the card and the dialog show it: the same resolveDraftLanguage the draft is generated with. */
 export function memberLanguage(m: { audience?: MemberAudience; languageChoice?: { language: string } | null; preferredLanguage?: { language: string } | null }): ResolvedDraftLanguage | null {
   return resolveDraftLanguage(m.audience?.audience?.language ?? null, { chosen: m.languageChoice?.language, preferred: m.preferredLanguage?.language });
+}
+
+/**
+ * The register of a member's draft as the card shows it: registerFor over the audience chain's own answer (reason + country) and the
+ * member's stored choice, the SAME call the draft is generated with (draftInput.resolveDraftRegister). Null when there is no audience.
+ */
+export function memberRegister(m: { audience?: MemberAudience; registerChoice?: { register: string } | null }): RegisterDecision | null {
+  const a = m.audience;
+  if (!a?.audience) return null;
+  return registerFor({ reason: a.reason, iso: a.iso, choice: m.registerChoice?.register });
+}
+
+/**
+ * Whether the register control exists at all: only for a Spanish draft. English is ABSENT, not disabled (approved mockup, state 5): a
+ * register on an English message means nothing and an inert control only invites a click. Visibility only; the prompt builder is what
+ * turns a non-Spanish language back into neutral.
+ */
+export function showsRegisterControl(m: Parameters<typeof memberLanguage>[0]): boolean {
+  return memberLanguage(m)?.language === "es";
+}
+
+/** What a click on the register segmented does, over the member's own decision. */
+export function registerClick(m: Parameters<typeof memberRegister>[0], clicked: SpanishRegister): ReturnType<typeof registerPick> {
+  const decision = memberRegister(m);
+  return decision ? registerPick(decision, clicked) : { kind: "noop" };
 }
 
 /** The card and the dialog: an UNAPPROVED step 1 draft against memberLanguage. An approved one is held by the release re-check instead. */
