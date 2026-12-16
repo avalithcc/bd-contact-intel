@@ -9,6 +9,7 @@ import { buildOutreachMessagePrompt, exemplarOpeningIndex, EXEMPLAR_OPENING_COUN
 import { subjectRuleOptions } from "@/lib/outreach/generateMessage";
 import { SUBJECT_HEADER_PREFIX, normalizeSubject, bannedTermsInBody, bannedVocabularyPromptLine, subjectTopicBudget, validateSubject } from "@/lib/outreach/subjectRules";
 import { ADDRESS_FORM_INSTRUCTION, ustedMarkersInBody } from "@/lib/outreach/addressFormRule";
+import { CLOSING_LINES, closingTextFor } from "@/lib/outreach/closingRule";
 import { CASES } from "./fixtures/messagePromptCases";
 
 const BASE = CASES["email-es-cold"];
@@ -113,14 +114,47 @@ test("the Spanish rules state the address form on both channels, and the English
 });
 
 // Mutation: a sign-off left on the exemplar while a signature follows (every BD's draft signed as the owner).
-test("with a signature following, no email exemplar contains the sender's sign-off and each ends at the closing ask", () => {
+test("with a signature following, no email exemplar contains the sender's sign-off and each ends at the closing", () => {
   for (const language of ["es", "en"] as const) {
     for (const variant of VARIANTS) {
       const { text } = exemplar(language, "email", true, variant);
       assert.ok(!text.includes("Cristian Civita"), "sign-off name leaked into the exemplar");
-      assert.match(text, /\?$/);
+      assert.ok(text.endsWith(closingTextFor(language)), `${language} v${variant} does not end with the closing`);
+      // The closing sits AFTER the ask, so the question mark is still there, one blank line above the nudge.
+      assert.match(text, new RegExp(`\\?\\n\\n${CLOSING_LINES[language].nudge.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\n${CLOSING_LINES[language].salutation}$`));
     }
   }
+});
+
+// Mutation: dropping the closing from one exemplar branch (hasHeader, signature or no signature): shape is copied from the example over the rule.
+test("every EMAIL exemplar, in every opening variant and both signature branches, ends with the closing then the name when it signs", () => {
+  for (const language of ["es", "en"] as const) {
+    for (const variant of VARIANTS) {
+      for (const signatureFollows of [true, false]) {
+        const { text } = exemplar(language, "email", signatureFollows, variant);
+        const closing = closingTextFor(language);
+        assert.ok(text.includes(closing), `${language} v${variant} signatureFollows=${signatureFollows}: closing missing`);
+        if (signatureFollows) assert.ok(text.endsWith(closing));
+        else assert.match(text, new RegExp(`${closing.replace(/\n/g, "\\n")}\\n\\nCristian Civita`));
+      }
+    }
+  }
+});
+
+// Mutation: leaking the closing into a LinkedIn exemplar; a DM is 60-100 words and stays byte-identical.
+test("no LinkedIn exemplar carries the closing", () => {
+  for (const language of ["es", "en"] as const) {
+    for (const variant of VARIANTS) {
+      const { text } = exemplar(language, "linkedin", false, variant);
+      assert.ok(!text.includes(CLOSING_LINES[language].nudge) && !text.includes(CLOSING_LINES[language].salutation), `${language} v${variant}`);
+    }
+  }
+});
+
+// Mutation: the LinkedIn rule 11 picking up the email closing.
+test("a LinkedIn prompt's rule 11 does not mention the closing", () => {
+  const system = render({ channel: "linkedin", language: "es" }).system;
+  assert.ok(!system.includes(CLOSING_LINES.es.nudge));
 });
 
 // Mutation: an exemplar subject in the old noun-fragment shape, or one that names Avalith outside the header. Owner

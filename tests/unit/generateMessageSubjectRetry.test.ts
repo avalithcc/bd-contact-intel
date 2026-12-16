@@ -4,6 +4,7 @@
  */
 import { strict as assert } from "node:assert";
 import test from "node:test";
+import { closingTextFor } from "@/lib/outreach/closingRule";
 import { SUBJECT_RETRY_ATTEMPTS, runGenerateOutreachMessage, runGenerateOutreachSubject, subjectRuleOptions } from "@/lib/outreach/generateMessage";
 
 const input = {
@@ -84,7 +85,8 @@ test("a body with banned vocabulary is regenerated and the clean second attempt 
   const calls: Call[] = [];
   const r = await runGenerateOutreachMessage(input, 0, fakeSequence([BAD_BODY, GOOD], calls));
   assert.equal(calls.length, 2);
-  assert.equal(r.ok && r.body, "cuerpo");
+  // The accepted body also carries the closing the generation exit appends (closingRule.ts).
+  assert.equal(r.ok && r.body, `cuerpo\n\n${closingTextFor("es")}`);
   assert.ok((calls[1]!.prompt ?? "").includes("staff augmentation"), "the retry must name the term");
 });
 
