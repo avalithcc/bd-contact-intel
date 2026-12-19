@@ -23,15 +23,20 @@ const existing = (over: Partial<ExistingCompany> = {}): ExistingCompany => ({
   ...over,
 });
 
-test("every row's key comes from normalizeCompanyKey and matches the brief, except Carnival Corporation", () => {
+test("no row's expectedKey contradicts normalizeCompanyKey", () => {
     const mismatched = TARGETS.filter((t) => targetKey(t) !== t.expectedKey).map((t) => t.displayName);
-    // 'corporation' is in COMPANY_SUFFIX_RE, so the helper gives "carnival".
-    assert.deepEqual(mismatched, ["Carnival Corporation"]);
+    assert.deepEqual(mismatched, []);
+    // 'corporation' is in COMPANY_SUFFIX_RE, which is why Carnival's key is "carnival"
+    // and not "carnival corporation". The payload follows the helper, not the brief.
     assert.equal(targetKey(spec("Carnival Corporation")), "carnival");
+    assert.equal(spec("Carnival Corporation").expectedKey, "carnival");
   });
 
 test("blocks a row whose helper key contradicts the brief instead of guessing", () => {
-    const plan = planTarget(spec("Carnival Corporation"), null, OWNER);
+    // Synthetic contradiction, so this guard does not depend on any real row staying broken.
+    const contradictory = { ...spec("Atlas Air"), expectedKey: "atlas air cargo" };
+    assert.notEqual(targetKey(contradictory), contradictory.expectedKey);
+    const plan = planTarget(contradictory, null, OWNER);
     assert.equal(plan.action, "blocked");
   });
 
