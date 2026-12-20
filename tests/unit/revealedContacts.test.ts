@@ -12,8 +12,8 @@ const existing = (over: Partial<ExistingPerson> = {}): ExistingPerson => ({
   id: "22222222-2222-4222-8222-222222222222", firstName: "Other", lastName: "Person", email: null, emailNormalized: null, emailStatus: "none",
   emailSource: null, companyKey: "acme co", seniority: null, city: null, region: null, country: null, ownerBdId: null, preferredLanguage: null, ...over,
 });
-const ctx = (persons: ExistingPerson[] = []): PlanContext => ({
-  ownerBdId: OWNER, language: "en", companyDisplay: new Map([["acme co", "Acme Co"]]), existing: persons,
+const ctx = (persons: ExistingPerson[] = [], language: string | null = "en"): PlanContext => ({
+  ownerBdId: OWNER, language, companyDisplay: new Map([["acme co", "Acme Co"]]), existing: persons,
 });
 let n = 0;
 const genId = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
@@ -106,4 +106,19 @@ test("looksLikeSamePerson needs the same first name and the whole surname as one
   assert.equal(looksLikeSamePerson({ firstName: "Ada", lastName: "Love" }, { firstName: "Ada", lastName: "Lovelace-King" }), false);
   assert.equal(looksLikeSamePerson({ firstName: "Bo", lastName: "King" }, { firstName: "Ada", lastName: "Lovelace-King" }), false);
   assert.equal(looksLikeSamePerson({ firstName: "Ada", lastName: "King" }, { firstName: "Ada", lastName: "Lovelace-King" }), true);
+});
+
+test("a null language is carried through, so resolveProspectLanguage(country) stays the single source", () => {
+  // preferred_language exists to OVERRIDE the derivation from country, not to cache it.
+  // Pinning a value freezes these rows while the rest of the base follows the current rule.
+  const [created] = buildRevealedPlan([contact()], ctx([], null), genId).decisions;
+  if (created!.kind !== "create") throw new Error("expected create");
+  assert.equal(created!.row.preferredLanguage, null);
+
+  // Same shape as the real duplicate: same first name, surname a token of the filed one.
+  const already = existing({ firstName: "Ada", lastName: "Lovelace-King", email: null, preferredLanguage: null });
+  const [filled] = buildRevealedPlan([contact()], ctx([already], null), genId).decisions;
+  if (filled!.kind !== "fill") throw new Error("expected fill");
+  // Not merely null: the column is absent from the fill, so the UPDATE never names it.
+  assert.ok(!("preferredLanguage" in filled!.set));
 });

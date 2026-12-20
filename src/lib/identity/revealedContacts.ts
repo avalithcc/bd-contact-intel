@@ -53,7 +53,8 @@ export interface ExistingPerson {
 
 export interface PlanContext {
   ownerBdId: string;
-  language: string;
+  /** NULL leaves the language to resolveProspectLanguage(country); set it only to OVERRIDE that. */
+  language: string | null;
   /** company_key -> display name, for every key the contacts name. A missing key refuses. */
   companyDisplay: ReadonlyMap<string, string>;
   /** Live persons that share an email, a company_key or a first+last name with the contacts. */
