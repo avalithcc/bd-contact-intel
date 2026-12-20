@@ -37,7 +37,8 @@ export type RevealedMode = "dry" | "rehearse" | "execute";
 export interface RevealedRunOptions {
   mode: RevealedMode;
   ownerBdId: string;
-  language: string;
+  /** NULL leaves the language to resolveProspectLanguage(country); set it only to OVERRIDE that. */
+  language: string | null;
   /** Recorded in the audit row: what this off-ledger spend was and where it came from. */
   spend: Record<string, unknown>;
 }
@@ -52,7 +53,8 @@ export interface RevealedRunResult {
 async function loadContext(tx: DbTransaction, contacts: readonly RevealedContact[], opts: RevealedRunOptions): Promise<PlanContext> {
   const [owner] = await tx.select({ id: bd.id }).from(bd).where(eq(bd.id, opts.ownerBdId)).limit(1);
   if (!owner) throw new Error(`owner bd ${opts.ownerBdId} does not exist: nothing written.`);
-  if (!isMessageLanguage(opts.language)) throw new Error(`"${opts.language}" is not a message language: nothing written.`);
+  if (opts.language !== null && !isMessageLanguage(opts.language))
+    throw new Error(`"${opts.language}" is not a message language: nothing written.`);
 
   const keys = [...new Set(contacts.map((c) => c.companyKey))];
   const companies = await tx.select({ key: company.companyKey, display: company.displayName }).from(company).where(inArray(company.companyKey, keys));

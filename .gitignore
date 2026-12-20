@@ -44,3 +44,6 @@ bugs_ss/
 /extension/dist/
 /extension/dist-dev/
 /extension/zip/
+
+# One-off scripts carrying real payloads (names, emails). The repo is PUBLIC.
+scripts/_*.ts
