@@ -7,11 +7,11 @@
  *
  * Everything here is pure: planners clone, never mutate their inputs.
  */
+import type { company } from "@/db/schema";
 import { normalizeCompanyKey } from "@/lib/companyCategories";
 
 export const SIGNAL_OBSERVED_ON = "2026-12-19";
-export const SIGNAL_SOURCE = "Monid/LinkedIn job data (estrategias/monid-hiring-signal.md)";
-/** Marks an appended signal so a re-run recognises it and appends nothing. */
+/** Marks a signal so a re-run recognises "this load already ran here". Production rows carry it: never change it. */
 export const SIGNAL_MARKER = `[Hiring signal ${SIGNAL_OBSERVED_ON}]`;
 export const LOAD_COUNTRY = "United States";
 
@@ -45,13 +45,48 @@ export const DEFERRED = [
   { displayName: "DHL", reason: "group vs. dhl freight subsidiary mapping is unresolved" },
 ] as const;
 
+/** Neutral Spanish: this text is CRM record content a BD reads. Role titles stay as published. */
 export function buildSignalNote(spec: TargetSpec): string {
   const lines = [
-    `${SIGNAL_MARKER} Source: ${SIGNAL_SOURCE}. Employees: ${spec.employees}.`,
+    `${SIGNAL_MARKER} Fuente: datos de ofertas de empleo de LinkedIn, observados el ${SIGNAL_OBSERVED_ON}. Empleados: ${spec.employees}.`,
+    `Vacantes de ingeniería: ${spec.engineering.length ? spec.engineering.join("; ") : "ninguna observada"}.`,
+    `Función de compras: ${spec.buying.join("; ")}.`,
+  ];
+  return lines.join("\n");
+}
+
+/**
+ * The block as the FIRST load wrote it (English, with a path from another
+ * workspace). Kept verbatim only so --repair-notes can find it byte for byte.
+ */
+export function buildLegacySignalNote(spec: TargetSpec): string {
+  const lines = [
+    `${SIGNAL_MARKER} Source: Monid/LinkedIn job data (estrategias/monid-hiring-signal.md). Employees: ${spec.employees}.`,
     `Engineering reqs: ${spec.engineering.length ? spec.engineering.join("; ") : "none observed"}.`,
     `Buying function: ${spec.buying.join("; ")}.`,
   ];
   return lines.join("\n");
+}
+
+export type NotesRepair =
+  | { action: "repair"; key: string; notes: string }
+  | { action: "noop"; key: string }
+  | { action: "skipped"; key: string; reason: string };
+
+/**
+ * Rewrite ONLY the legacy signal block to the current text. Everything around it
+ * (what a BD wrote) is preserved byte for byte. A row whose block is not found
+ * verbatim is skipped, never guessed at.
+ */
+export function planNotesRepair(spec: TargetSpec, currentNotes: string | null): NotesRepair {
+  const key = targetKey(spec);
+  const legacy = buildLegacySignalNote(spec);
+  const fresh = buildSignalNote(spec);
+  if (!currentNotes || !currentNotes.includes(SIGNAL_MARKER)) return { action: "skipped", key, reason: "no signal marker in notes" };
+  if (currentNotes.includes(fresh)) return { action: "noop", key };
+  const at = currentNotes.indexOf(legacy);
+  if (at === -1) return { action: "skipped", key, reason: "marker present but the legacy block is not verbatim; left untouched" };
+  return { action: "repair", key, notes: currentNotes.slice(0, at) + fresh + currentNotes.slice(at + legacy.length) };
 }
 
 /** Append the signal to existing notes; unchanged when it is already there. */
@@ -68,34 +103,67 @@ export type ExistingCompany = {
   industry: string | null;
   ownerBdId: string | null;
   notes: string | null;
+  updatedAt: Date;
+  updatedByBdId: string | null;
 };
+
+type FillColumn = "city" | "country" | "industry" | "ownerBdId";
+type WrittenColumn = FillColumn | "notes";
+
+/** Typed against the table, so a misspelled column is a compile error, not a silently dropped value. */
+export type InsertRow = typeof company.$inferInsert;
 
 export type TargetPlan =
   | { action: "blocked"; displayName: string; key: string; reason: string }
-  | { action: "insert"; key: string; row: Record<string, string | null> }
+  | { action: "insert"; key: string; row: InsertRow }
   | { action: "noop"; key: string }
   | {
       action: "update";
       key: string;
       /** Only columns that are NULL today, plus notes. */
-      set: Record<string, string>;
-      previous: Record<string, string | null>;
+      set: Partial<Record<WrittenColumn, string>> & { updatedByBdId: string };
+      /** The value each written column had before; null means it was NULL. */
+      previous: Partial<Record<WrittenColumn, string | null>>;
+      /** updated_at / updated_by_bd_id are overwritten by the update: kept here so the revert is complete. */
+      previousUpdatedAt: string;
+      previousUpdatedByBdId: string | null;
     };
+
+/** What the database says about the keys, read by the script and ENFORCED here. */
+export interface PlanChecks {
+  /** company_alias.alias_key values that equal a target key. */
+  aliasKeys: ReadonlySet<string>;
+  /** Live person rows whose company_key equals a target key. */
+  personCounts: ReadonlyMap<string, number>;
+}
 
 /** The one key builder: producer and reader both use this. */
 export function targetKey(spec: TargetSpec): string {
   return normalizeCompanyKey(spec.displayName);
 }
 
-export function planTarget(spec: TargetSpec, existing: ExistingCompany | null, ownerBdId: string): TargetPlan {
+/**
+ * `existing` carrying SIGNAL_MARKER in notes means "this load already ran on
+ * this row" for EVERY column, not just notes: a BD who later cleared the owner,
+ * city, industry or country on purpose must not have it refilled. That is a
+ * no-op for create and enrich rows alike.
+ */
+export function planTarget(spec: TargetSpec, existing: ExistingCompany | null, ownerBdId: string, checks: PlanChecks): TargetPlan {
   const key = targetKey(spec);
+  const blocked = (reason: string): TargetPlan => ({ action: "blocked", displayName: spec.displayName, key, reason });
   if (key !== spec.expectedKey) {
-    return { action: "blocked", displayName: spec.displayName, key, reason: `normalizeCompanyKey gives "${key}", brief expects "${spec.expectedKey}"` };
+    return blocked(`normalizeCompanyKey gives "${key}", brief expects "${spec.expectedKey}"`);
   }
   const signal = buildSignalNote(spec);
+  if (existing?.notes?.includes(SIGNAL_MARKER)) return { action: "noop", key };
   if (!existing) {
-    if (spec.mode === "enrich") {
-      return { action: "blocked", displayName: spec.displayName, key, reason: "expected an existing row, found none" };
+    if (spec.mode === "enrich") return blocked("expected an existing row, found none");
+    if (checks.aliasKeys.has(key)) {
+      return blocked("the key is already a company_alias.alias_key; a company row would shadow that alias");
+    }
+    const people = checks.personCounts.get(key) ?? 0;
+    if (people > 0) {
+      return blocked(`${people} live person row(s) already point at this key with no company row; resolve them first`);
     }
     return {
       action: "insert",
@@ -114,11 +182,11 @@ export function planTarget(spec: TargetSpec, existing: ExistingCompany | null, o
     };
   }
   if (spec.mode === "create") {
-    return { action: "blocked", displayName: spec.displayName, key, reason: "row already exists, load would not be a plain insert" };
+    return blocked("row already exists without the hiring-signal marker; the key was taken by something else");
   }
-  const set: Record<string, string> = {};
-  const previous: Record<string, string | null> = {};
-  const fill = (col: "city" | "country" | "industry" | "ownerBdId", value: string | null) => {
+  const set: Partial<Record<WrittenColumn, string>> = {};
+  const previous: Partial<Record<WrittenColumn, string | null>> = {};
+  const fill = (col: FillColumn, value: string | null) => {
     if (existing[col] === null && value !== null) {
       set[col] = value;
       previous[col] = null;
@@ -128,12 +196,72 @@ export function planTarget(spec: TargetSpec, existing: ExistingCompany | null, o
   fill("country", LOAD_COUNTRY);
   fill("industry", spec.industry);
   fill("ownerBdId", ownerBdId);
-  const notes = appendSignal(existing.notes, signal);
-  if (notes !== existing.notes) {
-    set.notes = notes;
-    previous.notes = existing.notes;
+  // The marker is absent here (checked above), so the signal is always appended.
+  set.notes = appendSignal(existing.notes, signal);
+  previous.notes = existing.notes;
+  return {
+    action: "update",
+    key,
+    set: { ...set, updatedByBdId: ownerBdId },
+    previous,
+    previousUpdatedAt: existing.updatedAt.toISOString(),
+    previousUpdatedByBdId: existing.updatedByBdId,
+  };
+}
+
+export type UpdatePlan = Extract<TargetPlan, { action: "update" }>;
+
+/** One 'import' history row per filled column (notes has no history by design). */
+export function buildHistoryRows(updates: readonly UpdatePlan[], ownerBdId: string) {
+  return updates.flatMap((u) =>
+    (Object.keys(u.previous) as WrittenColumn[])
+      .filter((c) => c !== "notes")
+      .map((c) => ({ companyKey: u.key, property: c, oldValue: u.previous[c] ?? null, newValue: u.set[c] ?? null, changedByBdId: ownerBdId, source: "import" })),
+  );
+}
+
+/** Everything a revert needs, from audit_log alone. */
+export function buildAuditMetadata(args: {
+  insertedKeys: readonly string[];
+  updates: readonly UpdatePlan[];
+  /** Ids returned by the history insert. */
+  historyRows: readonly { id: string; companyKey: string }[];
+  deferred: readonly string[];
+  blocked: readonly string[];
+}) {
+  return {
+    insertedKeys: [...args.insertedKeys],
+    updated: args.updates.map((u) => ({
+      key: u.key,
+      previous: { ...u.previous },
+      previousUpdatedAt: u.previousUpdatedAt,
+      previousUpdatedByBdId: u.previousUpdatedByBdId,
+      historyRowIds: args.historyRows.filter((h) => h.companyKey === u.key).map((h) => h.id),
+    })),
+    deferred: [...args.deferred],
+    blocked: [...args.blocked],
+  };
+}
+
+export class RehearsalRollback extends Error {}
+
+/**
+ * Runs `body` inside a transaction. In a rehearsal the body's work is rolled
+ * back by throwing after it finishes; otherwise the transaction commits.
+ */
+export async function runLoadTransaction<Tx>(
+  transaction: (fn: (tx: Tx) => Promise<void>) => Promise<void>,
+  rehearse: boolean,
+  body: (tx: Tx) => Promise<void>,
+): Promise<"committed" | "rolled-back"> {
+  try {
+    await transaction(async (tx) => {
+      await body(tx);
+      if (rehearse) throw new RehearsalRollback();
+    });
+    return "committed";
+  } catch (err) {
+    if (err instanceof RehearsalRollback) return "rolled-back";
+    throw err;
   }
-  if (Object.keys(set).length === 0) return { action: "noop", key };
-  set.updatedByBdId = ownerBdId;
-  return { action: "update", key, set, previous };
 }
