@@ -547,6 +547,13 @@
       "when": 1797284273084,
       "tag": "0077_sequence_spanish_register",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797893323183,
+      "tag": "0078_linkedin_post_poll",
+      "breakpoints": true
     }
   ]
 }

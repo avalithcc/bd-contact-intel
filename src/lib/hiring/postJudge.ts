@@ -51,10 +51,17 @@ const NO_AUTHOR = /^ugcpost-\d+-/i;
  * unknown.
  */
 export function attributeAuthor(postUrl: string, profileSlug: string): Authorship {
-  const match = AUTHOR_SLUG.exec(postUrl);
+  const author = postAuthorSlug(postUrl);
   const queried = slugOf(profileSlug.trim());
-  if (!match || queried === "" || NO_AUTHOR.test(match[1]!)) return "unknown";
-  return slugOf(match[1]!) === queried ? "own" : "reshare";
+  if (author === null || queried === "") return "unknown";
+  return author === queried ? "own" : "reshare";
+}
+
+/** The author slug the post URL names (decoded, lowercased), or null when the URL carries none. The ONE place that parses it. */
+export function postAuthorSlug(postUrl: string): string | null {
+  const match = AUTHOR_SLUG.exec(postUrl);
+  if (!match || NO_AUTHOR.test(match[1]!)) return null;
+  return slugOf(match[1]!);
 }
 
 export interface PostToJudge {

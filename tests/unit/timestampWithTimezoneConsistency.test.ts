@@ -68,6 +68,7 @@ const CONVERTED_TABLES: readonly string[] = [
   "tender_document",
   "tender_event",
   "tender_portal",
+  "person_post_poll",
   "tender_requirement_status",
   "prospect_draft",
   "job_posting",
