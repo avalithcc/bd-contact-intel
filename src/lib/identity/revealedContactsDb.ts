@@ -13,8 +13,16 @@
  * REVERT, from audit_log.metadata (action `load_revealed_contacts`) alone:
  *   - createdPersonIds: delete from person where id in (...) -- safe only until a draft or sequence member exists;
  *     after that set email_status = 'none' instead (see scripts/insert-mcp-prospected-leaders.ts).
- *   - fills[]: per person, `previous` holds each column's old value (null = restore NULL; email_status
- *     'none' = restore 'none'); historyRowIds are the person_property_history rows to delete.
+ *   - fills[]: per person, `set` is what really LANDED and `previous` the real pre-update value of exactly those
+ *     columns (null = restore NULL; email_status 'none' = restore 'none') plus the row's updatedAt / updatedByBdId
+ *     (timestamp text, restore with ::timestamptz). Columns another writer filled first are in `plannedNotLanded`
+ *     and must NOT be reverted. historyRowIds are the person_property_history rows to delete.
+ *   - ownerBdId is the exception to "restore NULL": a bare `owner_bd_id = null` is handed straight back by the 03:00
+ *     owner recompute (and a large unmarked release breaks the cron's change cap). Release it in the SAME transaction
+ *     as the null by also inserting a person_property_history row with property OWNER_HISTORY_PROPERTY ('ownerBdId'),
+ *     source MANUAL_OWNER_SOURCE ('edit'), old = the owner we set, new = null (src/lib/identity/ownerRule.ts;
+ *     write shape in scripts/release-bd-ownership.ts). This fill's own history row for ownerBdId uses source 'import',
+ *     which is NOT sticky; deleting it does not hold the release.
  */
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -25,6 +33,7 @@ import { runLoadTransaction } from "@/lib/companies/miamiTargets";
 import { chunk, WRITE_BATCH_SIZE } from "@/lib/migration/collapseWriteRows";
 import { isMessageLanguage } from "@/lib/outreach/messageLanguage";
 import { isUuid } from "@/lib/uuid";
+import { buildAuditFills, describeFillMismatch, effectOfFill, FILL_COLUMNS, snapshotFromRow, type FillEffect, type RawSnapshotRow } from "./revealedEffect";
 import { buildRevealedPlan, emailKeyOf, type ExistingPerson, type FillColumn, type PlanContext, type RevealedContact, type RevealedPlan } from "./revealedContacts";
 
 export const REVEALED_AUDIT_ACTION = "load_revealed_contacts";
@@ -106,7 +115,20 @@ export async function runRevealedLoad(contacts: readonly RevealedContact[], opts
         for (const batch of chunk(plan.creates, WRITE_BATCH_SIZE)) await tx.insert(person).values(batch.map((p) => ({ ...p, updatedByBdId: opts.ownerBdId })));
 
         const historyRowIds: Record<string, string[]> = {};
+        const effects: FillEffect[] = [];
+        const fillById = new Map(plan.fills.map((f) => [f.personId, f]));
+        const returned = sql.raw(`${FILL_COLUMNS.map((c) => `p.${c.db}`).join(", ")}, p.id::text as id, p.merged_into_id::text as merged_into_id, p.updated_at::text as updated_at, p.updated_by_bd_id::text as updated_by_bd_id`);
         for (const batch of chunk(plan.fills, WRITE_BATCH_SIZE)) {
+          // 1. Lock the rows in a statement of their own. The UPDATE below then runs on a snapshot taken after the
+          //    lock, so what we read here IS the pre-update state (proved on a scratch database: a self-join in the
+          //    UPDATE alone reads the statement snapshot and reports a stale "before" when a writer commits first).
+          const ids = batch.map((f) => f.personId).sort();
+          const locked = (await tx.execute(sql`select ${returned} from person p where p.id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) order by p.id for update`)) as unknown as RawSnapshotRow[];
+          const before = new Map(locked.map((r) => [r.id, snapshotFromRow(r)]));
+          for (const id of ids) {
+            const why = describeFillMismatch(id, before.get(id));
+            if (why) throw new Error(`Cannot fill: ${why} since the plan was built: nothing written.`);
+          }
           const text = (f: (typeof batch)[number], col: FillColumn) => sql`${f.set[col] ?? null}::text`;
           const values = batch.map(
             (f) => sql`(${f.personId}::uuid, ${text(f, "email")}, ${text(f, "emailNormalized")}, ${text(f, "emailStatus")}, ${text(f, "emailSource")}, ${text(f, "seniority")}, ${text(f, "city")}, ${text(f, "region")}, ${text(f, "country")}, ${f.set.ownerBdId ?? null}::uuid, ${text(f, "preferredLanguage")})`,
@@ -127,13 +149,16 @@ export async function runRevealedLoad(contacts: readonly RevealedContact[], opts
               updated_at = now(), updated_by_bd_id = ${opts.ownerBdId}::uuid
             from (values ${sql.join(values, sql`, `)}) as v(id, email, email_normalized, email_status, email_source, seniority, city, region, country, owner_bd_id, preferred_language)
             where p.id = v.id and p.merged_into_id is null and ${blank("email")}
-            returning p.id::text as id
-          `)) as unknown as { id: string }[];
-          if (updated.length !== batch.length) throw new Error(`Expected to fill ${batch.length} contacts, filled ${updated.length}: an address appeared since the plan was built.`);
+            returning ${returned}
+          `)) as unknown as RawSnapshotRow[];
+          if (updated.length !== batch.length) throw new Error(`Expected to fill ${batch.length} contacts, filled ${updated.length}: the pre-UPDATE check on the locked rows should have refused this, so refusing as a backstop: nothing written.`);
+          for (const r of updated) {
+            const after = snapshotFromRow(r);
+            effects.push(effectOfFill({ plannedSet: fillById.get(after.id)!.set, before: before.get(after.id)!, after }));
+          }
         }
-        const historyRows = plan.fills.flatMap((f) =>
-          (Object.keys(f.set) as (keyof typeof f.set)[]).map((col) => ({ personId: f.personId, property: col, oldValue: f.previous[col] ?? null, newValue: f.set[col] ?? null, changedByBdId: null, source: HISTORY_SOURCE })),
-        );
+        // History and audit describe what LANDED, not what was planned: a column another writer filled first has no row.
+        const historyRows = effects.flatMap((e) => e.history.map((h) => ({ ...h, changedByBdId: null, source: HISTORY_SOURCE })));
         for (const batch of chunk(historyRows, WRITE_BATCH_SIZE)) {
           const rows = await tx.insert(personPropertyHistory).values(batch).returning({ id: personPropertyHistory.id, personId: personPropertyHistory.personId });
           for (const r of rows) (historyRowIds[r.personId] ??= []).push(r.id);
@@ -163,7 +188,7 @@ export async function runRevealedLoad(contacts: readonly RevealedContact[], opts
               emailStatus: "probable",
               emailSource: "lusha_mcp",
               createdPersonIds: createdIds,
-              fills: plan.fills.map((f) => ({ personId: f.personId, set: f.set, previous: f.previous, historyRowIds: historyRowIds[f.personId] ?? [] })),
+              fills: buildAuditFills(effects, historyRowIds),
             },
           })
           .returning({ id: auditLog.id });
