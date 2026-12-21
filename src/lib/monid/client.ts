@@ -102,7 +102,20 @@ const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 const isRun = (x: unknown): x is MonidRun => isRecord(x) && typeof x.runId === "string" && typeof x.status === "string";
 
 export interface RunToCompletionInput extends RunRequest {
-  deadlineMs: number;
+  /**
+   * How long to keep polling, as a DURATION in ms — not an absolute timestamp.
+   *
+   * Deliberately NOT named `deadlineMs`: everywhere else in this codebase that
+   * name means an absolute instant (`cronRun.ts` and `syncQueue.ts` both do
+   * `deadlineMs = clock() + BUDGET` and then compare `now() >= deadlineMs`).
+   * While this field carried that name, a caller passed `Date.now() + 120_000`
+   * and got a poll deadline ~1.8e12 ms away: the wait was unbounded and the
+   * deadline path never ran. Do not rename it back.
+   *
+   * On expiry the paid run keeps going server-side, so the outcome carries
+   * `runId` and `runStillExists: true` — resume with `getRun`, never re-run.
+   */
+  maxWaitMs: number;
   sleep: (ms: number) => Promise<void>;
   now?: () => number;
   pollIntervalMs?: number;
@@ -163,7 +176,7 @@ export function createMonidClient({ config, fetchImpl = globalThis.fetch, timeou
   async function runToCompletion(input: RunToCompletionInput): Promise<RunOutcome> {
     const now = input.now ?? Date.now;
     const interval = input.pollIntervalMs ?? 2000;
-    const deadline = now() + input.deadlineMs;
+    const deadline = now() + input.maxWaitMs;
     const started = await startRun(input);
     if (started.kind !== "started") return started;
     const { runId } = started.run;
