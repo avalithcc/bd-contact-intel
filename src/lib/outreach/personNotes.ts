@@ -5,6 +5,11 @@ export type PostingTextSource = (companyKey: string) => Promise<readonly Posting
 
 /** The `signal.source` that addManualSignal writes for the "Pegar señal" quick action: a human's own research. */
 export const MANUAL_PASTE_SOURCE = "manual_paste";
+/**
+ * The `signal.source` of a LinkedIn post the scheduled poll judged to advertise an open role (src/lib/hiring/postPoll.ts). Evidence for
+ * a human to read, NOT a note: it must never share MANUAL_PASTE_SOURCE, because readPastedSignals feeds that source into the draft prompt.
+ */
+export const LINKEDIN_POST_SOURCE = "linkedin_post";
 /** At most this many pasted notes reach a draft, newest first; the prompt keeps MAX_NOTES in all. */
 export const MAX_PASTED_NOTES = 3;
 

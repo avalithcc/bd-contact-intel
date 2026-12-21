@@ -2108,6 +2108,8 @@ export const signal = pgTable(
   (t) => ({
     // One hiring signal per posting, enforced by the database: the producer's idempotency does not rely on its own SELECT.
     hiringPostingUnique: uniqueIndex("signal_hiring_posting_unique").on(sql`(${t.data}->>'postingId')`).where(sql`${t.source} = 'hiring'`),
+    // One signal per judged LinkedIn post (drizzle/0078): re-polling a person must not record a post twice. Keyed by the post URL alone, which is safe BECAUSE only the person's own posts are recorded (buildPostSignalRows): one author per URL.
+    linkedinPostUnique: uniqueIndex("signal_linkedin_post_unique").on(sql`(${t.data}->>'postUrl')`).where(sql`${t.source} = 'linkedin_post'`),
     // The consumer's read: unconsumed hiring signals, oldest first.
     hiringUnconsumed: index("signal_hiring_unconsumed_idx").on(t.createdAt).where(sql`${t.source} = 'hiring' and ${t.consumedAt} is null`),
     byLead: index("signal_lead_idx").on(t.leadId),
@@ -2120,6 +2122,34 @@ export const signal = pgTable(
 
 export type Signal = typeof signal.$inferSelect;
 export type NewSignal = typeof signal.$inferInsert;
+
+/**
+ * Sweep bookkeeping for the scheduled LinkedIn post poll (drizzle/0078, src/lib/hiring/postPollDb.ts). A MISSING ROW means "never
+ * polled". A side table and not a column on `person`: person is a large hot table and this is not an attribute of a human.
+ *
+ * `polled_at` is the last ATTEMPT, success or not, and the poll orders stalest-first on it. Ordering on the last success would sort
+ * a permanently failing person first forever and starve everyone behind it (the same bug src/lib/hiring/sync.ts documents).
+ *
+ * `pending_run_id` is the money-saving field: when the paid API run outlives our wall clock, the run still exists server-side and
+ * is billed whether or not we read it. Keeping its id lets the next pass fetch that run instead of paying for the same work twice.
+ * NULL once the run was read (or there never was one).
+ *
+ * `poll_error` is NULL when the last attempt succeeded, otherwise a short reason, so a failing person is visible, not retried silently.
+ */
+export const personPostPoll = pgTable(
+  "person_post_poll",
+  {
+    personId: uuid("person_id")
+      .primaryKey()
+      .references(() => person.id, { onDelete: "cascade" }),
+    polledAt: timestamp("polled_at", { withTimezone: true }).notNull().defaultNow(),
+    pendingRunId: text("pending_run_id"),
+    pollError: text("poll_error"),
+  },
+  (t) => ({
+    byPolledAt: index("person_post_poll_polled_at_idx").on(t.polledAt),
+  }),
+);
 
 // The outcome of the auto-prospecting consumer for ONE signal (drizzle/0070): a draft nobody has read yet, or a refusal with its
 // reason. Never sent from here. `signal_id` is unique: a signal is worked once.

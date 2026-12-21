@@ -77,6 +77,10 @@ const PERSON_FK_TABLE_DISPOSITION: Record<string, Disposition> = {
   },
   meeting: "repointed", // upcoming meetings and the meetings history follow the Contact
   lusha_reveal: "repointed", // spend history of a PERSON: repointed so a merge never re-charges a paid search
+  person_post_poll: {
+    excluded:
+      "sweep bookkeeping for the LinkedIn post poll, keyed by person. A merged-away person is excluded from the poll by merged_into_id, so its row goes inert, and the survivor is polled on its own row; nothing reads it as a fact about the Contact",
+  },
   linkedin_scrape_job: {
     excluded: "one-off Apify scrape run bookkeeping, not read through personId for any live feature",
   },

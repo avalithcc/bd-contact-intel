@@ -75,7 +75,7 @@ describe("runToCompletion", () => {
     const done = run("COMPLETED", { cost: { value: 0.003, currency: "USD" }, resultCount: 1, providerResponse: { httpStatus: 200 }, output: { any: "payload" } });
     const s = script([json(run("RUNNING")), json(run("RUNNING")), json(done)]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 60_000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 60_000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "completed");
     if (r.kind !== "completed") return;
     assert.equal(r.billingUnits, 1);
@@ -93,7 +93,7 @@ describe("runToCompletion", () => {
     for (const output of shapes) {
       const s = script([json(run("COMPLETED", { providerResponse: { httpStatus: 200 }, output }))]);
       const c = clock();
-      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
       assert.equal(r.kind, "completed");
       if (r.kind !== "completed") return;
       assert.equal(JSON.stringify(r.output), JSON.stringify(output));
@@ -104,7 +104,7 @@ describe("runToCompletion", () => {
   it("returns immediately when the start response is already terminal", async () => {
     const s = script([json(run("COMPLETED", { providerResponse: { httpStatus: 200 }, output: { data: { items: [] } } }))]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "completed");
     assert.equal(s.calls.length, 1);
   });
@@ -112,7 +112,7 @@ describe("runToCompletion", () => {
   it("COMPLETED with a provider 4xx is a provider error with its body, not a result", async () => {
     const s = script([json(run("COMPLETED", { providerResponse: { httpStatus: 404 }, output: { error: "not found" } }))]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
     assert.deepEqual(r, { kind: "provider_error", runId: "run-1", httpStatus: 404, providerBody: { error: "not found" }, billed: false });
   });
 
@@ -120,7 +120,7 @@ describe("runToCompletion", () => {
     const controls = [{ controlType: "DAILY_SPEND_LIMIT", limit: 1, spent: 1 }];
     const s = script([json(run("BLOCKED", { controls }))]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
     assert.deepEqual(r, { kind: "blocked", runId: "run-1", controls });
     assert.equal(s.calls.length, 1);
     assert.equal(c.sleeps.length, 0);
@@ -130,7 +130,7 @@ describe("runToCompletion", () => {
     for (const [status, kind] of [["FAILED", "failed"], ["TIMED_OUT", "timed_out"], ["STOPPED", "stopped"]] as const) {
       const s = script([json(run("RUNNING")), json(run(status))]);
       const c = clock();
-      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 60_000, sleep: c.sleep, now: c.now });
+      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 60_000, sleep: c.sleep, now: c.now });
       assert.deepEqual(r, { kind, runId: "run-1", cost: null });
     }
   });
@@ -139,13 +139,13 @@ describe("runToCompletion", () => {
     for (const [status, kind] of [["FAILED", "failed"], ["TIMED_OUT", "timed_out"], ["STOPPED", "stopped"]] as const) {
       const s = script([json(run(status, { cost: { value: 0.00015, currency: "USD" } }))]);
       const c = clock();
-      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
       assert.deepEqual(r, { kind, runId: "run-1", cost: { value: 0.00015, currency: "USD" } });
     }
     for (const bad of [{ value: null, currency: "USD" }, { value: -1, currency: "USD" }, { value: 1 }, "free"]) {
       const s = script([json(run("FAILED", { cost: bad }))]);
       const c = clock();
-      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+      const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
       assert.deepEqual(r, { kind: "failed", runId: "run-1", cost: null }, JSON.stringify(bad));
     }
   });
@@ -154,7 +154,7 @@ describe("runToCompletion", () => {
     const done = run("COMPLETED", { providerResponse: { httpStatus: 200 }, output: { data: { items: [] } } });
     const s = script([json(run("RUNNING")), json({}, 429), json(done)]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 60_000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 60_000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "completed");
     assert.equal(s.calls.filter((x) => x.method === "POST").length, 1);
   });
@@ -162,7 +162,7 @@ describe("runToCompletion", () => {
   it("at the deadline it reports the run still exists, with its id, and does not start another", async () => {
     const s = script(Array.from({ length: 50 }, () => json(run("RUNNING"))));
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 5000, pollIntervalMs: 2000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 5000, pollIntervalMs: 2000, sleep: c.sleep, now: c.now });
     assert.deepEqual(r, { kind: "deadline", runId: "run-1", runStillExists: true, lastStatus: "RUNNING", sawRateLimit: false });
     assert.equal(s.calls.filter((x) => x.method === "POST").length, 1);
   });
@@ -171,7 +171,7 @@ describe("runToCompletion", () => {
     const done = run("COMPLETED", { providerResponse: { httpStatus: 200 }, output: { data: { items: [] } } });
     const s = script([json(run("RUNNING")), new TypeError("reset"), json(done)]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 60_000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 60_000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "completed");
   });
 
@@ -179,7 +179,7 @@ describe("runToCompletion", () => {
     const done = run("COMPLETED", { providerResponse: { httpStatus: 200 }, output: { data: { items: [] } } });
     const s = script([json(run("RUNNING")), json({}, 503), json(done)]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 60_000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 60_000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "completed");
     assert.equal(s.calls.filter((x) => x.method === "POST").length, 1);
   });
@@ -187,14 +187,14 @@ describe("runToCompletion", () => {
   it("an unrecognised status is not treated as finished", async () => {
     const s = script([json(run("SOMETHING_NEW")), json(run("SOMETHING_NEW"))]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 2500, pollIntervalMs: 2000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 2500, pollIntervalMs: 2000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "deadline");
   });
 
   it("start failures pass through without a runId", async () => {
     const s = script([json({}, 429)]);
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "rate_limited");
     assert.equal(r.runId, undefined);
   });
@@ -204,7 +204,7 @@ describe("completed runs that prove nothing", () => {
   const go = async (r: Response) => {
     const s = script([r]);
     const c = clock();
-    return createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, deadlineMs: 1000, sleep: c.sleep, now: c.now });
+    return createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 1000, sleep: c.sleep, now: c.now });
   };
 
   it("COMPLETED with no output is completed_unclear, never a completed with nothing in it", async () => {
@@ -257,7 +257,7 @@ describe("timeouts", () => {
       return json(run("COMPLETED", { providerResponse: { httpStatus: 200 }, output: {} }));
     }) as unknown as FetchLike;
     const c = clock();
-    const r = await createMonidClient({ config, fetchImpl, timeoutMs: 10 }).runToCompletion({ ...base, deadlineMs: 60_000, sleep: c.sleep, now: c.now });
+    const r = await createMonidClient({ config, fetchImpl, timeoutMs: 10 }).runToCompletion({ ...base, maxWaitMs: 60_000, sleep: c.sleep, now: c.now });
     assert.equal(r.kind, "completed");
     assert.equal(posts, 1);
     assert.equal(gets, 2, "the hung poll was cut off by the timeout, not answered late");
