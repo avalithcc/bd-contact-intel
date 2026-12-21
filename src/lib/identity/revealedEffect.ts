@@ -50,7 +50,8 @@ export interface FillEffect {
   history: { personId: string; property: FillColumn; oldValue: string | null; newValue: string | null }[];
 }
 
-export function effectOfFill(plannedSet: Partial<Record<FillColumn, string>>, before: PersonSnapshot, after: PersonSnapshot): FillEffect {
+/** One object with named fields: `before` and `after` share a shape, so positional arguments could be swapped silently. */
+export function effectOfFill({ plannedSet, before, after }: { plannedSet: Partial<Record<FillColumn, string>>; before: PersonSnapshot; after: PersonSnapshot }): FillEffect {
   const set: FillEffect["set"] = {};
   const previous: FillEffect["previous"] = { updatedAt: before.updatedAt, updatedByBdId: before.updatedByBdId };
   const history: FillEffect["history"] = [];

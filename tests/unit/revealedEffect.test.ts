@@ -15,11 +15,12 @@ const planned = { email: "a@x.test", emailNormalized: "a@x.test", emailStatus: "
 describe("effectOfFill", () => {
   it("records every planned column with its real old and new value when all of them landed", () => {
     const after = snap({ ...planned }, { updatedAt: "2026-02-02 10:00:00+00", updatedByBdId: OWNER });
-    const e = effectOfFill(planned, snap(), after);
+    const e = effectOfFill({ plannedSet: planned, before: snap(), after });
     assert.deepEqual(e.set, planned);
-    assert.partialDeepStrictEqual(e.previous, { email: null, emailStatus: "none", city: null, ownerBdId: null });
+    assert.deepStrictEqual({ email: e.previous.email, emailStatus: e.previous.emailStatus, city: e.previous.city, ownerBdId: e.previous.ownerBdId }, { email: null, emailStatus: "none", city: null, ownerBdId: null });
     assert.equal(e.history.length, 5);
-    assert.partialDeepStrictEqual(e.history.find((h) => h.property === "emailStatus"), { oldValue: "none", newValue: "probable" });
+    const st = e.history.find((h) => h.property === "emailStatus");
+    assert.deepStrictEqual({ oldValue: st?.oldValue, newValue: st?.newValue }, { oldValue: "none", newValue: "probable" });
     assert.deepEqual(e.plannedNotLanded, []);
   });
 
@@ -27,7 +28,7 @@ describe("effectOfFill", () => {
     // another writer set city to "Quito" between the re-plan and the UPDATE; our "Lima" was ignored
     const before = snap({ city: "Quito" });
     const after = snap({ ...planned, city: "Quito" });
-    const e = effectOfFill(planned, before, after);
+    const e = effectOfFill({ plannedSet: planned, before, after });
     assert.ok(!("city" in e.set));
     assert.ok(!("city" in e.previous));
     assert.ok(!e.history.map((h) => h.property).includes("city"));
@@ -37,14 +38,14 @@ describe("effectOfFill", () => {
 
   it("reports nothing as landed when no planned column changed, but still captures the previous metadata", () => {
     const before = snap({ email: "kept@x.test", emailStatus: "verified", emailNormalized: "kept@x.test", city: "Quito", ownerBdId: OTHER });
-    const e = effectOfFill(planned, before, before);
+    const e = effectOfFill({ plannedSet: planned, before, after: before });
     assert.deepEqual(e.set, {});
     assert.deepEqual(e.history, []);
     assert.deepEqual([...e.plannedNotLanded].sort(), ["city", "email", "emailNormalized", "emailStatus", "ownerBdId"]);
   });
 
   it("captures the previous updatedAt and updatedByBdId verbatim so a revert can restore them", () => {
-    const e = effectOfFill(planned, snap(), snap({ ...planned }, { updatedAt: "2026-02-02 10:00:00+00", updatedByBdId: OWNER }));
+    const e = effectOfFill({ plannedSet: planned, before: snap(), after: snap({ ...planned }, { updatedAt: "2026-02-02 10:00:00+00", updatedByBdId: OWNER }) });
     assert.equal(e.previous.updatedAt, "2026-01-01 10:00:00.123456+00");
     assert.equal(e.previous.updatedByBdId, OTHER);
   });
@@ -54,8 +55,8 @@ describe("effectOfFill", () => {
     const after = snap({ ...planned });
     const input = { ...planned };
     const copies = JSON.stringify([input, before, after]);
-    const first = effectOfFill(input, before, after);
-    const second = effectOfFill(input, before, after);
+    const first = effectOfFill({ plannedSet: input, before, after });
+    const second = effectOfFill({ plannedSet: input, before, after });
     assert.deepEqual(second, first);
     assert.equal(JSON.stringify([input, before, after]), copies);
   });
@@ -64,7 +65,7 @@ describe("effectOfFill", () => {
 describe("snapshotFromRow", () => {
   it("maps snake_case columns and keeps updated_at as the text the database produced", () => {
     const s = snapshotFromRow({ id: ID, email: "a@x.test", email_status: "probable", owner_bd_id: OWNER, updated_at: "2026-01-01 10:00:00.123456+00", updated_by_bd_id: OTHER, merged_into_id: null });
-    assert.partialDeepStrictEqual(s.columns, { email: "a@x.test", emailStatus: "probable", ownerBdId: OWNER, city: null });
+    assert.deepStrictEqual({ email: s.columns.email, emailStatus: s.columns.emailStatus, ownerBdId: s.columns.ownerBdId, city: s.columns.city }, { email: "a@x.test", emailStatus: "probable", ownerBdId: OWNER, city: null });
     assert.equal(s.updatedAt, "2026-01-01 10:00:00.123456+00");
     assert.equal(s.updatedByBdId, OTHER);
   });
@@ -85,7 +86,7 @@ describe("describeFillMismatch", () => {
 
 describe("buildAuditFills", () => {
   it("builds the audit entry from the landed effect, joining history row ids by person", () => {
-    const e = effectOfFill(planned, snap({ city: "Quito" }), snap({ ...planned, city: "Quito" }));
+    const e = effectOfFill({ plannedSet: planned, before: snap({ city: "Quito" }), after: snap({ ...planned, city: "Quito" }) });
     const [f] = buildAuditFills([e], { [ID]: ["h1", "h2"] });
     assert.deepEqual(f, { personId: ID, set: e.set, previous: e.previous, plannedNotLanded: ["city"], historyRowIds: ["h1", "h2"] });
     assert.deepEqual(buildAuditFills([e], {})[0]!.historyRowIds, []);

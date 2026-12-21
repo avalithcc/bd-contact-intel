@@ -17,6 +17,12 @@
  *     columns (null = restore NULL; email_status 'none' = restore 'none') plus the row's updatedAt / updatedByBdId
  *     (timestamp text, restore with ::timestamptz). Columns another writer filled first are in `plannedNotLanded`
  *     and must NOT be reverted. historyRowIds are the person_property_history rows to delete.
+ *   - ownerBdId is the exception to "restore NULL": a bare `owner_bd_id = null` is handed straight back by the 03:00
+ *     owner recompute (and a large unmarked release breaks the cron's change cap). Release it in the SAME transaction
+ *     as the null by also inserting a person_property_history row with property OWNER_HISTORY_PROPERTY ('ownerBdId'),
+ *     source MANUAL_OWNER_SOURCE ('edit'), old = the owner we set, new = null (src/lib/identity/ownerRule.ts;
+ *     write shape in scripts/release-bd-ownership.ts). This fill's own history row for ownerBdId uses source 'import',
+ *     which is NOT sticky; deleting it does not hold the release.
  */
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -145,10 +151,10 @@ export async function runRevealedLoad(contacts: readonly RevealedContact[], opts
             where p.id = v.id and p.merged_into_id is null and ${blank("email")}
             returning ${returned}
           `)) as unknown as RawSnapshotRow[];
-          if (updated.length !== batch.length) throw new Error(`Expected to fill ${batch.length} contacts, filled ${updated.length}: a row stopped being fillable after it was locked.`);
+          if (updated.length !== batch.length) throw new Error(`Expected to fill ${batch.length} contacts, filled ${updated.length}: the pre-UPDATE check on the locked rows should have refused this, so refusing as a backstop: nothing written.`);
           for (const r of updated) {
             const after = snapshotFromRow(r);
-            effects.push(effectOfFill(fillById.get(after.id)!.set, before.get(after.id)!, after));
+            effects.push(effectOfFill({ plannedSet: fillById.get(after.id)!.set, before: before.get(after.id)!, after }));
           }
         }
         // History and audit describe what LANDED, not what was planned: a column another writer filled first has no row.
