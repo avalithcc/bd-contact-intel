@@ -117,6 +117,12 @@ export interface RunToCompletionInput extends RunRequest {
    */
   maxWaitMs: number;
   sleep: (ms: number) => Promise<void>;
+  /**
+   * Awaited right after the run is created and BEFORE the first poll, so a caller can persist the id of a run that is already billed
+   * before anything slow happens (a hard kill mid-poll would otherwise lose it). If it throws, the error PROPAGATES and the run is not
+   * polled: failing to record a paid run id is worth failing loudly, and the caller never gets an outcome for it.
+   */
+  onStart?: (runId: string) => Promise<void>;
   now?: () => number;
   pollIntervalMs?: number;
 }
@@ -173,6 +179,17 @@ export function createMonidClient({ config, fetchImpl = globalThis.fetch, timeou
     return call("GET", `/v1/runs/${encodeURIComponent(runId)}`);
   }
 
+  /**
+   * ONE read of a run that already exists (a paid run that outlived a deadline). Never starts anything. `pending` means "ask again later":
+   * still running, or the read failed in a way that says nothing about the run (dropped connection, 429, 5xx, unreadable body).
+   */
+  async function resumeRun(runId: string): Promise<RunOutcome | { kind: "pending"; runId: string }> {
+    const raw = await getRun(runId);
+    if (raw === null || raw.status >= 500 || raw.status === 429 || (raw.status < 400 && !isRun(raw.body))) return { kind: "pending", runId };
+    if (raw.status >= 400) return { kind: "poll_failed", runId, status: raw.status };
+    return classify(raw.body as MonidRun) ?? { kind: "pending", runId };
+  }
+
   async function runToCompletion(input: RunToCompletionInput): Promise<RunOutcome> {
     const now = input.now ?? Date.now;
     const interval = input.pollIntervalMs ?? 2000;
@@ -180,6 +197,7 @@ export function createMonidClient({ config, fetchImpl = globalThis.fetch, timeou
     const started = await startRun(input);
     if (started.kind !== "started") return started;
     const { runId } = started.run;
+    await input.onStart?.(runId);
     let last = started.run.status;
     let sawRateLimit = false;
     let outcome = classify(started.run);
@@ -210,6 +228,7 @@ export function createMonidClient({ config, fetchImpl = globalThis.fetch, timeou
     startRun,
     getRun,
     runToCompletion,
+    resumeRun,
     getBalance: () => read<MonidMoney>("/v1/wallet/balance", (b) => (isRecord(b.balance) ? (b.balance as unknown as MonidMoney) : undefined)),
     getUsage: (range: UsageRange) => read<MonidUsageTotals>(`/v1/usage?range=${encodeURIComponent(range)}`, (b) => {
       const cost = isRecord(b.totals) ? parseCost(b.totals.cost) : null;

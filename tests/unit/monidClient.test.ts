@@ -300,3 +300,40 @@ describe("free reads", () => {
     assert.deepEqual(await createMonidClient({ config, fetchImpl: s.fetchImpl }).getUsage("month"), { ok: true, value: { runs: 1, cost: 0.5, to: null } });
   });
 });
+
+describe("resumeRun", () => {
+  it("reads a run with ONE GET and never starts one", async () => {
+    const s = script([json(run("COMPLETED", { providerResponse: { httpStatus: 200 }, output: { x: 1 } }))]);
+    const out = await createMonidClient({ config, fetchImpl: s.fetchImpl }).resumeRun("run-1");
+    assert.equal(out.kind, "completed");
+    assert.deepEqual(s.calls.map((c) => c.method), ["GET"]);
+  });
+
+  for (const [name, step] of [["a dropped connection", new Error("net")], ["a 500", json({}, 500)], ["a 429", json({}, 429)], ["a still-running run", json(run("RUNNING"))], ["an unreadable body", json({ nope: true })]] as const) {
+    it(`${name} is pending with the same run id, not a failure`, async () => {
+      const out = await createMonidClient({ config, fetchImpl: script([step]).fetchImpl }).resumeRun("run-1");
+      assert.deepEqual(out, { kind: "pending", runId: "run-1" });
+    });
+  }
+
+  it("a 404 is poll_failed: the run is gone", async () => {
+    const out = await createMonidClient({ config, fetchImpl: script([json({}, 404)]).fetchImpl }).resumeRun("run-1");
+    assert.deepEqual(out, { kind: "poll_failed", runId: "run-1", status: 404 });
+  });
+});
+
+describe("onStart", () => {
+  it("fires with the run id after the start and before the first poll", async () => {
+    const s = script([json(run("RUNNING")), json(run("COMPLETED", { providerResponse: { httpStatus: 200 }, output: {} }))]);
+    const events: string[] = [];
+    const c = clock();
+    await createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 60_000, now: c.now, sleep: async (ms) => { events.push(`sleep`); await c.sleep(ms); }, onStart: async (id) => { events.push(`onStart:${id}:calls=${s.calls.length}`); } });
+    assert.deepEqual(events, ["onStart:run-1:calls=1", "sleep"]);
+  });
+
+  it("a throwing onStart propagates and the run is never polled", async () => {
+    const s = script([json(run("RUNNING"))]);
+    await assert.rejects(createMonidClient({ config, fetchImpl: s.fetchImpl }).runToCompletion({ ...base, maxWaitMs: 60_000, sleep: async () => {}, onStart: async () => { throw new Error("cannot persist"); } }), /cannot persist/);
+    assert.equal(s.calls.length, 1);
+  });
+});

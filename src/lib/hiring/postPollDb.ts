@@ -19,8 +19,8 @@ export const pollablePersonSql = and(
 
 /**
  * The persons worth polling, stalest attempt first, in ONE round trip. A person with no `person_post_poll` row (never polled) sorts
- * first, except that a person holding a pending paid run goes before everyone. Due means: never polled, OR last attempted more than `refreshHours` ago, OR a paid run is still pending (resume it now,
- * whatever its age: it is already billed). Ordering on the last ATTEMPT, not the last success, so a failing person cannot starve the
+ * first, except that a person holding a pending paid run goes before everyone. Due means: never polled, OR last attempted more than `refreshHours` ago, OR a paid run is still pending (resume it now: it is already billed;
+ * the caller drops one older than POST_POLL_PENDING_ABANDON_HOURS, measured from the run's creation). Ordering on the last ATTEMPT, not the last success, so a failing person cannot starve the
  * rest. `count(*) over ()` is the total due before the limit, so the run can say what it left.
  */
 export async function selectDuePersons(limit: number, refreshHours: number, database: Pick<typeof db, "select"> = db) {
@@ -30,6 +30,7 @@ export async function selectDuePersons(limit: number, refreshHours: number, data
       personId: person.id,
       profileKey: person.profileKey,
       pendingRunId: personPostPoll.pendingRunId,
+      polledAt: personPostPoll.polledAt,
       total: sql<string>`count(*) over ()`,
     })
     .from(person)
@@ -41,11 +42,11 @@ export async function selectDuePersons(limit: number, refreshHours: number, data
       ),
     )
     // A pending run is already PAID (and may expire server-side), so finishing it is cheaper than starting anything else: it goes
-    // ahead of every never-polled person. Then stalest attempt first.
+    // ahead of every never-polled person (bounded: abandonStalePending gives up on a run after 24h). Then stalest attempt first.
     .orderBy(sql`(${personPostPoll.pendingRunId} is not null) desc`, sql`${personPostPoll.polledAt} asc nulls first`, person.id)
     .limit(limit);
   return {
-    rows: rows.map((r) => ({ personId: r.personId, profileKey: r.profileKey as string, pendingRunId: r.pendingRunId })),
+    rows: rows.map((r) => ({ personId: r.personId, profileKey: r.profileKey as string, pendingRunId: r.pendingRunId, polledAt: r.polledAt })),
     total: rows[0] ? Number(rows[0].total) : 0,
   };
 }
@@ -66,7 +67,9 @@ export async function savePollOutcomes(outcomes: readonly PollOutcome[], at: Dat
     .values(outcomes.map((o) => ({ personId: o.personId, polledAt: at, pendingRunId: o.pendingRunId, pollError: o.pollError })))
     .onConflictDoUpdate({
       target: personPostPoll.personId,
-      set: { polledAt: sql`excluded.polled_at`, pendingRunId: sql`excluded.pending_run_id`, pollError: sql`excluded.poll_error` },
+      // polled_at is the AGE of an unread run: re-saving the SAME pending id leaves it alone, so the abandon cutoff (abandonStalePending)
+      // counts from the run's creation and a retry loop cannot keep it young. A new id, or no pending run, stamps the attempt.
+      set: { polledAt: sql`case when excluded.pending_run_id is not null and excluded.pending_run_id = ${personPostPoll.pendingRunId} then ${personPostPoll.polledAt} else excluded.polled_at end`, pendingRunId: sql`excluded.pending_run_id`, pollError: sql`excluded.poll_error` },
     });
 }
 
