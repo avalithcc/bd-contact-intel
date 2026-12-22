@@ -4,8 +4,9 @@
  */
 import { and, eq, isNull, like, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { person, personPostPoll, type NewSignal } from "@/db/schema";
+import { hiringDiscoveryLead, person, personPostPoll, type NewSignal } from "@/db/schema";
 import { LEADERSHIP_ROLE_GROUPS } from "@/lib/hiring/leadership";
+import type { PostLead } from "@/lib/hiring/postPoll";
 
 /**
  * The population the sweep may poll: live, with a LinkedIn profile key, in a leadership role group. The same predicate
@@ -92,4 +93,77 @@ export async function recordPostSignals(rows: readonly NewSignal[], database: Pi
     returning id::text as id
   `);
   return Array.from(inserted).length;
+}
+
+/**
+ * Stores the discovery leads of ONE polled person and returns how many were NEW. Idempotent by the database on the normalised post URL
+ * (the leads come from buildPostSignalRows, which normalises). The conflict target is explicit, so a unique index added to the table
+ * later still fails loudly instead of being swallowed.
+ *
+ * A repeat sighting changes NOTHING: DO NOTHING keeps the status, the text, the reason and the first finder. A lead somebody dismissed
+ * must stay dismissed, and the post is the same post however many people reshare it.
+ */
+export async function recordDiscoveryLeads(foundViaPersonId: string, leads: readonly PostLead[], database: Pick<typeof db, "insert"> = db): Promise<number> {
+  if (leads.length === 0) return 0;
+  const inserted = await database
+    .insert(hiringDiscoveryLead)
+    .values(leads.map((l) => ({ postUrl: l.postUrl, authorSlug: l.authorSlug, authorProfileKey: l.authorProfileKey, authorship: l.authorship, foundViaPersonId, postText: l.text, reason: l.reason })))
+    .onConflictDoNothing({ target: hiringDiscoveryLead.postUrl })
+    .returning({ id: hiringDiscoveryLead.id });
+  return inserted.length;
+}
+
+export interface LeadAuthorRow {
+  /** Decoded, display only. The author's identity (grouping and CRM match) is the normalised profile key. */
+  authorSlug: string;
+  /** Posts of this author still 'new'. */
+  newPosts: number;
+  /** When the newest of those posts was found. */
+  newestAt: Date;
+  latestPostUrl: string;
+  latestReason: string;
+  /** The live person row for this author (a merged row resolves to what it was merged into); null when the author is not in the CRM. */
+  crmPersonId: string | null;
+}
+
+/** Read-time CRM check; person.profile_key is unique; author_profile_key was made by the same normaliser (see PostLead.authorProfileKey), so no format is restated here. */
+const notInCrmSql = sql`and not exists (select 1 from person p where p.profile_key = l.author_profile_key)`;
+
+/**
+ * The discovery queue: authors with at least one 'new' lead, newest first, with whether each is already in the CRM. ONE round trip.
+ * Leads with no author cannot be grouped by author and are left out. The CRM check is read-time (person.profile_key is unique, so
+ * the join cannot fan out) and `excludeInCrm` applies it BEFORE the limit, so the limit counts only authors a BD can act on.
+ * The raw rows come back as strings for counts and timestamps (postgres-js), so they are normalised here.
+ */
+export async function selectLeadAuthors(limit: number, o: { excludeInCrm?: boolean } = {}, database: Pick<typeof db, "execute"> = db): Promise<LeadAuthorRow[]> {
+  const n = Math.min(Math.max(Math.trunc(limit), 1), 200);
+  const rows = await database.execute<{ dl_key: string; dl_slug: string; dl_posts: string | number; dl_newest: Date | string; dl_url: string; dl_reason: string; crm_person_id: string | null }>(sql`
+    with dl_authors as (
+      select
+        l.author_profile_key as dl_key,
+        min(l.author_slug) as dl_slug,
+        count(*) as dl_posts,
+        max(l.created_at) as dl_newest,
+        (array_agg(l.post_url order by l.created_at desc, l.id))[1] as dl_url,
+        (array_agg(l.reason order by l.created_at desc, l.id))[1] as dl_reason
+      from hiring_discovery_lead l
+      where l.status = 'new' and l.author_profile_key is not null
+        ${o.excludeInCrm === true ? notInCrmSql : sql``}
+      group by l.author_profile_key
+      order by max(l.created_at) desc, l.author_profile_key
+      limit ${n}
+    )
+    select a.dl_key, a.dl_slug, a.dl_posts, a.dl_newest, a.dl_url, a.dl_reason, coalesce(p.merged_into_id, p.id)::text as crm_person_id
+    from dl_authors a
+    left join person p on p.profile_key = a.dl_key
+    order by a.dl_newest desc, a.dl_key
+  `);
+  return Array.from(rows).map((r) => ({
+    authorSlug: r.dl_slug,
+    newPosts: Number(r.dl_posts),
+    newestAt: new Date(r.dl_newest),
+    latestPostUrl: r.dl_url,
+    latestReason: r.dl_reason,
+    crmPersonId: r.crm_person_id,
+  }));
 }

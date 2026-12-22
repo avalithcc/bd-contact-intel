@@ -47,3 +47,6 @@ bugs_ss/
 
 # One-off scripts carrying real payloads (names, emails). The repo is PUBLIC.
 scripts/_*.ts
+# ...including under measure/ and any other subfolder: the bare pattern above does NOT cross a slash,
+# which left real emails one `git add -A` away from a permanent public commit.
+scripts/**/_*.ts

@@ -81,6 +81,10 @@ const PERSON_FK_TABLE_DISPOSITION: Record<string, Disposition> = {
     excluded:
       "sweep bookkeeping for the LinkedIn post poll, keyed by person. A merged-away person is excluded from the poll by merged_into_id, so its row goes inert, and the survivor is polled on its own row; nothing reads it as a fact about the Contact",
   },
+  hiring_discovery_lead: {
+    excluded:
+      "found_via_person_id is provenance only (nullable, ON DELETE SET NULL): which polled person surfaced the post. The lead is about the post's AUTHOR (author_slug), so a merge neither strands nor needs to repoint it; a merged-away person row stays (soft merge) and keeps being a valid reference",
+  },
   linkedin_scrape_job: {
     excluded: "one-off Apify scrape run bookkeeping, not read through personId for any live feature",
   },

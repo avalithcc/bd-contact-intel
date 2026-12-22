@@ -3,7 +3,8 @@
  * The row is shaped here and nowhere else, so the tests build their fixtures from the real producer.
  */
 import type { NewSignal } from "@/db/schema";
-import { attributeAuthor, postAuthorSlug, type Authorship } from "@/lib/hiring/postJudge";
+import { normalizeProfileKey } from "@/lib/csv";
+import { attributeAuthor, postAuthorRawSlug, postAuthorSlug, type Authorship } from "@/lib/hiring/postJudge";
 import { LINKEDIN_POST_SOURCE } from "@/lib/outreach/personNotes";
 
 /** A post the judge said advertises an open role. */
@@ -19,6 +20,12 @@ export interface PostLead {
   authorship: Exclude<Authorship, "own">;
   /** The slug the URL names as author (a reshare names the real hiring manager); null when the URL carries none. */
   authorSlug: string | null;
+  /**
+   * The key to compare with person.profile_key, built by normalizeProfileKey: the SAME function that produced person.profile_key, from the
+   * RAW (still percent-encoded) slug. authorSlug is decoded for display and does NOT match an encoded profile_key (accented and encoded
+   * slugs miss); these two values are comparable only because one function made both. Null when authorSlug is null.
+   */
+  authorProfileKey: string | null;
   text: string;
   reason: string;
 }
@@ -49,6 +56,12 @@ export function normalizePostUrl(postUrl: string): string {
     .replace(/^(https?:\/\/)([^/]+)/i, (_m, scheme: string, host: string) => scheme.toLowerCase() + host.toLowerCase());
 }
 
+/** The join key for a post's author (see PostLead.authorProfileKey). */
+export function authorProfileKeyOf(postUrl: string): string | null {
+  const raw = postAuthorRawSlug(postUrl);
+  return raw === null ? null : normalizeProfileKey(`${PROFILE_PREFIX}${raw}`);
+}
+
 /**
  * Only a post the person wrote themselves becomes their signal. A reshare names someone else as the hiring party, and an
  * unattributable post (the bare ugcPost form) cannot be pinned on anyone: both come back as `leads` instead.
@@ -66,7 +79,7 @@ export function buildPostSignalRows(personId: string, profileKey: string, posts:
     if (authorship === "own") {
       plan.rows.push({ personId, source: LINKEDIN_POST_SOURCE, actorBdId: null, data: { postUrl, text: post.text, reason: post.reason, authorship } });
     } else {
-      plan.leads.push({ postUrl, authorship, authorSlug: postAuthorSlug(postUrl), text: post.text, reason: post.reason });
+      plan.leads.push({ postUrl, authorship, authorSlug: postAuthorSlug(postUrl), authorProfileKey: authorProfileKeyOf(postUrl), text: post.text, reason: post.reason });
     }
   }
   return plan;

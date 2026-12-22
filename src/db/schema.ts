@@ -2151,6 +2151,50 @@ export const personPostPoll = pgTable(
   }),
 );
 
+/**
+ * Discovery leads from the LinkedIn post poll (drizzle/0079, src/lib/hiring/postPollDb.ts): a hiring post a polled person RESHARED
+ * (or whose author the URL does not name). The post is evidence; the lead is its AUTHOR, a hiring manager the title searches may never
+ * have seen. One row per POST, keyed by the normalised post URL, exactly like signal_linkedin_post_unique, so re-polling the same
+ * person or two people resharing one post never duplicates it.
+ *
+ * Whether the author is already in the CRM is NOT stored: it is resolved at read time by joining person.profile_key against
+ * author_profile_key, because a copied flag goes stale the moment someone is added.
+ *
+ * `author_slug` and `author_profile_key` are NULL for the bare ugcPost URL form (no author exists); those rows are kept as evidence but
+ * cannot be grouped by author. `found_via_person_id` is the person whose posts we were reading; ON DELETE SET NULL because the lead is about the
+ * AUTHOR: deleting the person who happened to surface it must not erase the discovery.
+ *
+ * `status` is text, not a DB enum (house convention). 'new' | 'dismissed'. There is deliberately no 'added': whether the author joined
+ * the CRM is the read-time join above, and a stored 'added' would be the same denormalised flag.
+ */
+export const hiringDiscoveryLead = pgTable(
+  "hiring_discovery_lead",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    postUrl: text("post_url").notNull(),
+    // Decoded slug, for DISPLAY only. NEVER join on it: it does not match an encoded person.profile_key.
+    authorSlug: text("author_slug"),
+    // The join key: normalizeProfileKey(linkedin.com/in/<raw slug>), made by the same function that made person.profile_key, so the two
+    // are comparable by construction (accented and percent-encoded slugs included). NULL when the URL names no author.
+    authorProfileKey: text("author_profile_key"),
+    // 'reshare' | 'unknown' (src/lib/hiring/postJudge.ts Authorship minus 'own', which becomes a signal instead).
+    authorship: text("authorship").notNull(),
+    foundViaPersonId: uuid("found_via_person_id").references(() => person.id, { onDelete: "set null" }),
+    postText: text("post_text").notNull(),
+    reason: text("reason").notNull(),
+    // 'new' | 'dismissed'
+    status: text("status").notNull().default("new"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    postUrlUnique: uniqueIndex("hiring_discovery_lead_post_url_unique").on(t.postUrl),
+    newByAuthor: index("hiring_discovery_lead_new_author_idx").on(t.authorProfileKey).where(sql`${t.status} = 'new' and ${t.authorProfileKey} is not null`),
+  }),
+);
+
+export type HiringDiscoveryLead = typeof hiringDiscoveryLead.$inferSelect;
+export type NewHiringDiscoveryLead = typeof hiringDiscoveryLead.$inferInsert;
+
 // The outcome of the auto-prospecting consumer for ONE signal (drizzle/0070): a draft nobody has read yet, or a refusal with its
 // reason. Never sent from here. `signal_id` is unique: a signal is worked once.
 export const prospectDraft = pgTable(
