@@ -170,3 +170,32 @@ test("selectDuePersons rejects a refreshHours that is not a positive integer bef
   const { selectDuePersons } = await import("@/lib/hiring/postPollDb");
   for (const bad of [0, -1, 1.5, Number.NaN]) await assert.rejects(selectDuePersons(1, bad), /refreshHours/);
 });
+
+test("re-saving the SAME pending run id does not refresh polled_at, so the abandon cutoff counts from the run's creation", async () => {
+  const { savePollOutcomes, selectDuePersons } = await import("@/lib/hiring/postPollDb");
+  const { abandonStalePending } = await import("@/lib/hiring/postPollRun");
+  const id = await seedPerson("sameid");
+  const created = new Date(Date.now() - 25 * 3_600_000);
+  await savePollOutcomes([{ personId: id, pendingRunId: "run-same", pollError: null }], created);
+  // A later retry that could not read the run saves the same id again (as the pending, unjudged and error paths do).
+  await savePollOutcomes([{ personId: id, pendingRunId: "run-same", pollError: "unjudged" }], new Date());
+  const row = (await selectDuePersons(1_000_000, 24)).rows.find((r) => r.personId === id)!;
+  assert.equal(row.polledAt!.getTime(), created.getTime());
+  assert.equal(abandonStalePending([row], Date.now())[0]!.pendingRunId, null, "a 25h-old run is abandoned even though it was re-saved");
+});
+
+test("a NEW pending run id, or no pending run, stamps the attempt", async () => {
+  const { savePollOutcomes } = await import("@/lib/hiring/postPollDb");
+  const { db } = await import("@/db");
+  const { personPostPoll } = await import("@/db/schema");
+  const { eq } = await import("drizzle-orm");
+  const id = await seedPerson("newid");
+  const polledAt = async () => (await db.select().from(personPostPoll).where(eq(personPostPoll.personId, id)))[0]!.polledAt.getTime();
+  await savePollOutcomes([{ personId: id, pendingRunId: "run-old", pollError: null }], new Date(Date.now() - 25 * 3_600_000));
+  const now = new Date();
+  await savePollOutcomes([{ personId: id, pendingRunId: "run-new", pollError: null }], now);
+  assert.equal(await polledAt(), now.getTime());
+  const later = new Date(now.getTime() + 1000);
+  await savePollOutcomes([{ personId: id, pendingRunId: null, pollError: null }], later);
+  assert.equal(await polledAt(), later.getTime());
+});

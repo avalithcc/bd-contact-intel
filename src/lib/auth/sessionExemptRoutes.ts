@@ -9,6 +9,7 @@
 export const SESSION_EXEMPT_ROUTES: readonly string[] = [
   "/api/hiring/sync",
   "/api/hiring/discover",
+  "/api/hiring/post-poll",
   "/api/prospecting/run",
   "/api/tenders/portal",
   "/api/tenders/pliegos",
