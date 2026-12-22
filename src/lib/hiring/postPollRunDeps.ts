@@ -1,6 +1,6 @@
 import { generateText } from "ai";
 import { judgeHiringPosts } from "@/lib/hiring/postJudge";
-import { recordPostSignals, savePollOutcomes, selectDuePersons } from "@/lib/hiring/postPollDb";
+import { recordDiscoveryLeads, recordPostSignals, savePollOutcomes, selectDuePersons } from "@/lib/hiring/postPollDb";
 import { fetchPloidPosts } from "@/lib/hiring/postPollPloid";
 import { abandonStalePending, type PostPollRunDeps } from "@/lib/hiring/postPollRun";
 import { createMonidClient } from "@/lib/monid/client";
@@ -41,6 +41,7 @@ export const realPostPollDeps: PostPollRunDeps = {
   },
   judge: (posts) => judgeHiringPosts(posts, boundedGenerate),
   recordSignals: (rows) => recordPostSignals(rows),
+  recordLeads: (personId, leads) => recordDiscoveryLeads(personId, leads),
   saveOutcome: (outcome, at) => savePollOutcomes([outcome], at),
 };
 

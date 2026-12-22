@@ -105,6 +105,8 @@ export interface PostPollRunDeps {
   fetchPosts: (person: DuePerson) => Promise<FetchOutcome>;
   judge: (posts: PostToJudge[]) => Promise<JudgeResult>;
   recordSignals: (rows: readonly NewSignal[]) => Promise<number>;
+  /** Persists one person's discovery leads, returning how many were new. May throw: the run absorbs it (see settle). */
+  recordLeads: (foundViaPersonId: string, leads: readonly PostLead[]) => Promise<number>;
   /** REPLACES the stored pending_run_id and error whole: pass the id back whenever a run is still unread. */
   saveOutcome: (outcome: PollOutcomeRow, at: Date) => Promise<void>;
 }
@@ -119,6 +121,9 @@ export type PostPollSummary =
       /** Posts the judge gave no verdict: NOT "not hiring". */
       unjudged: number;
       signalsNew: number;
+      /** Discovery leads stored for the first time, and leads whose write failed (still in the logs). */
+      leadsNew: number;
+      leadsUnsaved: number;
       leads: Pick<PostLead, "postUrl" | "authorship" | "authorSlug" | "reason">[];
       pending: number;
       failed: number;
@@ -144,7 +149,7 @@ async function sweep(deps: PostPollRunDeps, deadline: number): Promise<PostPollS
   const gate = await deps.gate();
   if (!gate.ok) return { status: "refused", reason: gate.reason };
   const { rows, total } = await deps.selectDue(POST_POLL_MAX_PER_RUN, POST_POLL_REFRESH_HOURS);
-  const s = { attempted: 0, postsSeen: 0, hiringPosts: 0, unjudged: 0, signalsNew: 0, pending: 0, failed: 0 };
+  const s = { attempted: 0, postsSeen: 0, hiringPosts: 0, unjudged: 0, signalsNew: 0, leadsNew: 0, leadsUnsaved: 0, pending: 0, failed: 0 };
   const leads: Extract<PostPollSummary, { status: "ok" }>["leads"] = [];
   let stoppedEarly = false;
   let haltReason: string | null = null;
@@ -192,7 +197,7 @@ async function sweep(deps: PostPollRunDeps, deadline: number): Promise<PostPollS
 }
 
 /** Turns one fetch outcome into the row to store, judging and recording signals on the way. Never throws. */
-async function settle(deps: PostPollRunDeps, person: DuePerson, fetched: Exclude<FetchOutcome, { kind: "halt" }>, s: { postsSeen: number; hiringPosts: number; unjudged: number; signalsNew: number; pending: number; failed: number }, leads: Extract<PostPollSummary, { status: "ok" }>["leads"]): Promise<PollOutcomeRow> {
+async function settle(deps: PostPollRunDeps, person: DuePerson, fetched: Exclude<FetchOutcome, { kind: "halt" }>, s: { postsSeen: number; hiringPosts: number; unjudged: number; signalsNew: number; leadsNew: number; leadsUnsaved: number; pending: number; failed: number }, leads: Extract<PostPollSummary, { status: "ok" }>["leads"]): Promise<PollOutcomeRow> {
   if (fetched.kind === "pending") {
     s.pending++;
     return { personId: person.personId, pendingRunId: fetched.runId, pollError: null };
@@ -222,6 +227,17 @@ async function settle(deps: PostPollRunDeps, person: DuePerson, fetched: Exclude
     s.hiringPosts += hiring.length;
     s.unjudged += judged.unjudged.length;
     for (const l of plan.leads) leads.push({ postUrl: l.postUrl, authorship: l.authorship, authorSlug: l.authorSlug, reason: l.reason });
+    // Its OWN try/catch, after the signals are stored: a failed lead write must not reach the catch below, which would turn a clean paid
+    // read into a retry (pending run id + error) and re-judge it every pass (a missing table would re-poll everyone). The leads are
+    // still in the logs; the next poll of this person is 30 days away, so the count is how a lost write is noticed.
+    if (plan.leads.length > 0) {
+      try {
+        s.leadsNew += await deps.recordLeads(person.personId, plan.leads);
+      } catch (err) {
+        s.leadsUnsaved += plan.leads.length;
+        console.error(`post-poll: lead save failed, person ${person.personId}, ${plan.leads.length} lead(s): ${messageOf(err)}`);
+      }
+    }
     return { personId: person.personId, pendingRunId: null, pollError: null };
   } catch (err) {
     // The run is paid and its output is lost to us: keep its id so the next pass re-reads it with getRun instead of buying it again.

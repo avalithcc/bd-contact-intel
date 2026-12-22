@@ -57,11 +57,17 @@ export function attributeAuthor(postUrl: string, profileSlug: string): Authorshi
   return author === queried ? "own" : "reshare";
 }
 
-/** The author slug the post URL names (decoded, lowercased), or null when the URL carries none. The ONE place that parses it. */
+/** The author slug the post URL names (decoded, lowercased), or null when the URL carries none. Parsed by postAuthorRawSlug. */
 export function postAuthorSlug(postUrl: string): string | null {
+  const raw = postAuthorRawSlug(postUrl);
+  return raw === null ? null : slugOf(raw);
+}
+
+/** The author segment of the post URL exactly as written (still percent-encoded), or null when the URL carries none. The ONE place that parses it. */
+export function postAuthorRawSlug(postUrl: string): string | null {
   const match = AUTHOR_SLUG.exec(postUrl);
   if (!match || NO_AUTHOR.test(match[1]!)) return null;
-  return slugOf(match[1]!);
+  return match[1]!;
 }
 
 export interface PostToJudge {

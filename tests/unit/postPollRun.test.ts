@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { NewSignal } from "@/db/schema";
+import type { PostLead } from "@/lib/hiring/postPoll";
 import { BATCH_SIZE } from "@/lib/hiring/postJudge";
 import type { JudgeResult, PostToJudge } from "@/lib/hiring/postJudge";
 import { extractPloidPosts, fetchPloidPosts } from "@/lib/hiring/postPollPloid";
@@ -31,6 +32,7 @@ const person = (n: number, pendingRunId: string | null = null): DuePerson => ({ 
 function deps(over: Partial<PostPollRunDeps> & { people?: DuePerson[]; posts?: RawPost[]; relevant?: (id: number) => boolean | undefined } = {}) {
   const saved: PollOutcomeRow[] = [];
   const recorded: NewSignal[] = [];
+  const recordedLeads: { personId: string; leads: PostLead[] }[] = [];
   const fetched: string[] = [];
   const d: PostPollRunDeps = {
     clock: () => 0,
@@ -54,12 +56,16 @@ function deps(over: Partial<PostPollRunDeps> & { people?: DuePerson[]; posts?: R
       recorded.push(...rows);
       return rows.length;
     },
+    recordLeads: async (personId, leads) => {
+      recordedLeads.push({ personId, leads: [...leads] });
+      return leads.length;
+    },
     saveOutcome: async (o) => {
       saved.push(o);
     },
     ...over,
   };
-  return { d, saved, recorded, fetched };
+  return { d, saved, recorded, recordedLeads, fetched };
 }
 
 describe("runPostPoll", () => {
@@ -96,6 +102,50 @@ describe("runPostPoll", () => {
     assert.ok(s.status === "ok");
     assert.deepEqual(s.leads.map((l) => [l.postUrl, l.authorSlug, l.authorship]), [[RESHARE, "other-manager", "reshare"]]);
     assert.equal(s.signalsNew, 1);
+  });
+
+  it("hands the reshare leads to recordLeads under the POLLED person's id, counts the new ones, and keeps own posts out of it", async () => {
+    const { d, recordedLeads } = deps({ posts: [{ postUrl: OWN, text: "a" }, { postUrl: RESHARE, text: "b" }] });
+    const s = await runPostPoll(d);
+    assert.equal(recordedLeads.length, 1);
+    assert.equal(recordedLeads[0]!.personId, person(1).personId);
+    assert.deepEqual(recordedLeads[0]!.leads.map((l) => l.postUrl), [RESHARE]);
+    assert.ok(s.status === "ok");
+    assert.equal(s.leadsNew, 1);
+    assert.equal(s.leadsUnsaved, 0);
+  });
+
+  it("does not call recordLeads when the person has no lead", async () => {
+    const { d, recordedLeads } = deps({ posts: [{ postUrl: OWN, text: "a" }] });
+    await runPostPoll(d);
+    assert.equal(recordedLeads.length, 0);
+  });
+
+  it("a failing lead write loses neither the person's signal nor their poll outcome, is counted, and the lead is still logged", async () => {
+    const lines: string[] = [];
+    const origLog = console.log;
+    const origErr = console.error;
+    console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+    console.error = () => {};
+    try {
+      const { d, recorded, saved } = deps({
+        posts: [{ postUrl: OWN, text: "a" }, { postUrl: RESHARE, text: "b" }],
+        recordLeads: async () => {
+          throw new Error("relation hiring_discovery_lead does not exist");
+        },
+      });
+      const s = await runPostPoll(d);
+      assert.equal(recorded.length, 1, "the signal is still recorded");
+      assert.deepEqual(saved, [{ personId: person(1).personId, pendingRunId: null, pollError: null }], "the outcome is a clean success");
+      assert.ok(s.status === "ok");
+      assert.equal(s.leadsNew, 0);
+      assert.equal(s.leadsUnsaved, 1);
+      assert.equal(s.failed, 0, "an unsaved lead is not a failed person");
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+    }
+    assert.ok(lines.some((l) => l.startsWith("post-poll lead") && l.includes(RESHARE)));
   });
 
   it("a post with no verdict is counted as unjudged and is not recorded; a 'not hiring' verdict is not unjudged", async () => {
