@@ -1132,6 +1132,10 @@ export const auditLog = pgTable(
     // 'suppress_calendar_notification' (scripts/suppress-calendar-notification.ts added a never-log rule for
     // calendar-notification@google.com on every syncing BD and deleted that fake contact; metadata holds the
     // person snapshot, the BD ids that got a rule and the cascaded row counts. email_message rows are kept)
+    // 'load_industry_category_sample' (scripts/load-industry-category-sample.ts gave `company_category` rows, and the
+    // person/contact company_category copies discovery actually reads, to a 150-company md5-ordered sample of the
+    // unclassified companies whose LinkedIn industry maps cleanly to an eligible category. metadata.changes holds
+    // {key, from, to} per row, the revert path; skips, copy counts and the industry mix are alongside)
     action: text("action").notNull(),
     personId: uuid("person_id").references(() => person.id, {
       onDelete: "set null",
